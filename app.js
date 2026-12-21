@@ -507,10 +507,11 @@ async function fetchArch(m, bb, a, b) {
 async function getWeather(la, lo, a, b) {
   const key = `${la.toFixed(2)},${lo.toFixed(2)}`, now = Date.now(), f0 = now - 92 * DAY, f1 = now + 16 * DAY, base = `latitude=${la.toFixed(3)}&longitude=${O.wrap(lo).toFixed(3)}&hourly=cloud_cover,precipitation,temperature_2m&timezone=GMT`, jobs = [];
   if (WX.key !== key) { WX.key = key; WX.hours = new Map(); WX.got = new Set(); }
-  if (b > f0 && a < f1 && !WX.got.has('f')) { WX.got.add('f'); jobs.push(`https://api.open-meteo.com/v1/forecast?${base}&past_days=92&forecast_days=16`); }
-  if (a < f0) { const s = ymdU(Math.max(a - DAY, Date.UTC(1940, 0, 1))), e = ymdU(Math.min(b + DAY, f0 + 3 * DAY)), k = s + e; if (!WX.got.has(k)) { WX.got.add(k); jobs.push(`https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${s}&end_date=${e}`); } }
-  await Promise.all(jobs.map(async u => {
-    const h = (await (await fetch(u)).json()).hourly; if (!h || !Array.isArray(h.time)) throw 0;
+  if (b > f0 && a < f1 && !WX.got.has('f')) { WX.got.add('f'); jobs.push(['f', `https://api.open-meteo.com/v1/forecast?${base}&past_days=92&forecast_days=16`]); }
+  if (a < f0) { const s = ymdU(Math.max(a - DAY, Date.UTC(1940, 0, 1))), e = ymdU(Math.min(b + DAY, f0 + 3 * DAY)), k = s + e; if (!WX.got.has(k)) { WX.got.add(k); jobs.push([k, `https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${s}&end_date=${e}`]); } }
+  await Promise.all(jobs.map(async ([k, u]) => {
+    let h; try { h = (await (await fetch(u)).json()).hourly; } catch {} 
+    if (!h || !Array.isArray(h.time)) { if (WX.key === key) WX.got.delete(k); throw 0; }   // let a later look try again
     h.time.forEach((t, i) => { const v = [h.cloud_cover[i], h.precipitation[i], h.temperature_2m[i]]; if (v.some(x => typeof x === 'number')) WX.hours.set(Date.parse(t + ':00Z'), v); });
   }));
 }
@@ -541,7 +542,12 @@ function archStatus(p) {
   return ['no', 'Not in archive', `No ${p.sat} ${unit(p, 1)} covering this ${S.ring.length > 1 ? 'area' : 'point'} was found in ${src(p)}.`];
 }
 function archNote(p) {
-  if (!WEB || p.t > Date.now()) return '';
+  if (!WEB) return '';
+  const wx = !p.wx && WX.state === 'error' ? ' Weather could not be loaded just now.' : '';
+  if (p.t > Date.now()) return wx.trim();
+  return (archNote0(p) + wx).trim();
+}
+function archNote0(p) {
   if (ARC.state[p.mis] === 'error') return 'The archive could not be checked just now.';
   if (p.mis === 'L' && ARC.state.L === 'ok' && !(p.arch && p.arch.length) && p.sun !== null && p.sun < 15) return 'Not checked in the archive: USGS makes no Level-2 product when the sun is below about 15°, and only Level-2 can be searched from here.';
   return '';
@@ -571,8 +577,8 @@ let liveT = 0;
 function live() {
   if (!WEB) return; clearTimeout(liveT);
   liveT = setTimeout(() => {
-    const [a, b] = range, now = Date.now(), bb = bbox(), [la, lo] = mid, w = WX.key;
-    getWeather(la, lo, a, b).then(() => { WX.state = 'ok'; render(); }).catch(() => { WX.state = 'error'; if (w !== WX.key) WX.got.clear(); });
+    const [a, b] = range, now = Date.now(), bb = bbox(), [la, lo] = mid;
+    getWeather(la, lo, a, b).then(() => { WX.state = 'ok'; render(); }).catch(() => { WX.state = 'error'; render(); });
     if (a >= now) return;
     const key = `${bb}|${ymdU(a)}|${ymdU(Math.min(b, now))}`; if (ARC.key === key) return;
     ARC.key = key; ARC.res = {}; ARC.state = {};
