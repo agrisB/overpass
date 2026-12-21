@@ -1,0 +1,411 @@
+{
+const $ = id => document.getElementById(id), O = window.Overpass, DAY = 864e5, KEY = 'overpass-v1';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const GROUPS = [['S1', 'Sentinel\u20111'], ['S2', 'Sentinel\u20112'], ['L8', 'Landsat 8'], ['L9', 'Landsat 9'], ['NI', 'NISAR']];
+const PRE = [['n7', '7 days'], ['n14', '14 days'], ['n30', '30 days'], ['p30', 'Past 30']];
+const S = { ring: [[56.95, 24.11]], groups: { S1: 1, S2: 1, L8: 1, L9: 1, NI: 1 }, preset: 'n14', from: '', to: '', utc: false, track: null, full: false, sure: false, sel: null, shown: 40 };
+let plan = {}, esa = {}, esaAt = 0, all = [], view = [], land = null, places = null, sea = false, downloads = null, range = [0, 0], mid = S.ring[0];
+
+const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const keep = () => ({ ring: S.ring, groups: S.groups, preset: S.preset, from: S.from, to: S.to, utc: S.utc });
+
+/* ---------- time ---------- */
+const tzo = () => S.utc ? { timeZone: 'UTC' } : {};
+const fmt = (t, o) => new Intl.DateTimeFormat('en-GB', { ...o, ...tzo() }).format(t);
+const hm = t => fmt(t, { hour: '2-digit', minute: '2-digit' });
+const dayName = t => fmt(t, { weekday: 'short', day: 'numeric', month: 'short' });
+const longDay = t => fmt(t, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const ymd = t => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { year: 'numeric', month: '2-digit', day: '2-digit', ...tzo() }).formatToParts(t).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}`; };
+const start = s => { const [y, m, d] = s.split('-').map(Number); return S.utc ? Date.UTC(y, m - 1, d) : +new Date(y, m - 1, d); };
+const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+const iso = t => new Date(t).toISOString().slice(0, 19) + 'Z';
+
+function period() {
+  const now = Date.now(), today = ymd(now);
+  if (S.preset) {
+    const n = +S.preset.slice(1);
+    if (S.preset[0] === 'n') { S.from = today; S.to = addDays(today, n); return [now, now + n * DAY]; }
+    S.from = addDays(today, -n); S.to = today; return [now - n * DAY, now];
+  }
+  return [start(S.from), start(addDays(S.to, 1)) - 1];
+}
+
+/* ---------- status ---------- */
+const inEurope = ([a, b]) => a > 34 && a < 72 && b > -25 && b < 45;
+function status(p) {
+  const past = p.t < Date.now();
+  if (p.known && p.mode === 'SM') return ['maybe', 'Strip mode', 'Planned in Stripmap, a narrow 80 km strip inside the swath shown here. It may not reach this place.'];
+  if (p.known === true) return ['yes', past ? 'Was planned' : 'Planned', `In ESA’s plan${p.mis === 'S1' ? `: ${{ IW: 'IW, the standard land mode', EW: 'EW, the wide, coarser mode used for sea ice and open water' }[p.mode] || p.mode}, polarisation ${{ DV: 'VV+VH', DH: 'HH+HV', SV: 'VV', SH: 'HH' }[p.pol] || p.pol || 'not given'}` : ''}.`];
+  if (p.known === false) return ['no', 'Not planned', 'ESA’s published plan does not include this pass.'];
+  if (p.sun !== null && p.sun < 0) return ['no', 'Dark', 'The sun is below the horizon, so optical sensors normally stay off.'];
+  if (sea && p.mis !== 'S1') return ['no', 'Unlikely', 'This is open sea. The mission images land, ice and coastal water.'];
+  if (p.mis === 'S1') return ['maybe', 'Depends on plan', past ? 'ESA does not switch the radar on for every pass. Check the archive to see if an image exists.' : 'ESA does not switch the radar on for every pass, and its published plan does not reach this date yet.'];
+  if (p.extra && !inEurope(mid)) return ['maybe', 'Not every pass', 'Sentinel-2A is an extra satellite now, and outside Europe it does not image on every pass.'];
+  if (p.sun !== null && p.sun < 5) return ['maybe', 'Very low sun', 'The sun is under 5° above the horizon. The image may be skipped or very dark.'];
+  return ['yes', past ? 'Should exist' : 'Expected', past ? 'The mission images land on every such pass, so an image should be in the archive.' : 'The mission images land on every such pass.'];
+}
+
+/* ---------- map ---------- */
+const map = L.map('map', { zoomControl: false, worldCopyJump: true, minZoom: 2, maxZoom: 12, maxBoundsViscosity: 1, maxBounds: [[-86, -1e4], [86, 1e4]] }).setView(S.ring[0], 5);
+L.control.zoom({ position: 'bottomright' }).addTo(map); map.attributionControl.setPrefix(false).addAttribution('Natural Earth, GeoNames');
+const C = { sea: '#0d2b33', land: '#a8394f', coast: '#dd8b9a', bord: '#f0c3cb' };
+let vt = null;
+const Base = L.GridLayer.extend({ createTile(c) {
+  const el = document.createElement('canvas'), r = Math.min(2, devicePixelRatio || 1); el.width = el.height = 256 * r;
+  if (!vt) return el;
+  const g = el.getContext('2d'), k = 256 * r / 4096, n = 1 << c.z, x = ((c.x % n) + n) % n; g.scale(k, k);
+  const path = (name) => { const t = vt[name].getTile(c.z, x, c.y); g.beginPath(); if (t) for (const f of t.features) for (const ring of f.geometry) ring.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); return !!t; };
+  if (c.y >= 0 && c.y < n) {
+    g.lineJoin = 'round';
+    if (path('land')) { g.fillStyle = C.land; g.fill('evenodd'); g.strokeStyle = C.coast; g.lineWidth = .8 * r / k; g.stroke(); }
+    if (c.z > 3 && path('rivers')) { g.strokeStyle = C.sea; g.globalAlpha = .55; g.lineWidth = (c.z > 6 ? 1.5 : .8) * r / k; g.stroke(); g.globalAlpha = 1; }
+    if (c.z > 2 && path('lakes')) { g.fillStyle = C.sea; g.fill('evenodd'); }
+    if (path('borders')) { g.strokeStyle = C.bord; g.globalAlpha = .8; g.lineWidth = 1.1 * r / k; g.setLineDash([5 * r / k, 3 * r / k]); g.stroke(); }
+  }
+  return el;
+} });
+const base = new Base({ updateWhenZooming: false }).addTo(map);
+for (const [n, z] of [['city', 450], ['sat', 640]]) { map.createPane(n).style.zIndex = z; map.getPane(n).style.pointerEvents = 'none'; }
+const swathL = L.layerGroup().addTo(map), aoiL = L.layerGroup().addTo(map), cityL = L.layerGroup().addTo(map);
+
+function cities() {
+  cityL.clearLayers(); if (!places) return;
+  const me = map.latLngToContainerPoint(S.ring[0]), b = map.getBounds().pad(-.02), z = map.getZoom(), used = [], max = map.getSize().x < 600 ? 16 : 34; let n = 0;
+  for (const p of places) {
+    if (n >= max || (z < 4 && p[4] < 1500) || (z < 6 && p[4] < 60)) break;
+    const lon = p[3] + 360 * Math.round((map.getCenter().lng - p[3]) / 360);
+    if (!b.contains([p[2], lon])) continue;
+    const q = map.latLngToContainerPoint([p[2], lon]), w = p[0].length * 7.6 + 20;
+    if (used.some(u => Math.abs(u.y - q.y) < 20 && q.x < u.x + u.w && u.x < q.x + w)) continue;
+    used.push({ x: q.x, y: q.y, w }); n++;
+    L.marker([p[2], lon], { pane: 'city', interactive: false, keyboard: false, icon: L.divIcon({ className: 'city', html: esc(p[0]), iconSize: null, iconAnchor: [S.ring.length === 1 && !draft && Math.hypot(q.x - me.x, q.y - me.y) < 15 ? -8 : 3, 8] }) }).addTo(cityL);
+  }
+}
+map.on('moveend', cities);
+
+const vx = (size = 18) => L.divIcon({ className: 'vx', iconSize: [size, size] });
+let draft = null, mode = 'point';
+function drawAoi() {
+  aoiL.clearLayers();
+  const R = draft || S.ring, st = { color: '#6fe0d8', weight: 3, fillColor: '#6fe0d8', fillOpacity: .25, interactive: false };
+  let shape = null;
+  if (R.length > 2) shape = L.polygon(R, st).addTo(aoiL); else if (R.length === 2) shape = L.polyline(R, st).addTo(aoiL);
+  if (R.length > 60) return;
+  R.forEach((p, i) => {
+    const m = L.marker(p, { icon: vx(R.length === 1 && !draft ? 22 : 18), draggable: true, title: 'Drag to move' }).addTo(aoiL);
+    m.on('drag', e => { R[i] = [e.latlng.lat, e.latlng.lng]; if (shape) shape.setLatLngs(R); });
+    m.on('dragend', () => { if (!draft) { S.sel = null; run(); } });
+    m.on('click', () => { if (draft && i === 0 && draft.length > 2) finish(); });
+  });
+}
+function setMode(m) {
+  mode = m; draft = m === 'area' ? [] : null;
+  $('mPoint').setAttribute('aria-pressed', m === 'point'); $('mArea').setAttribute('aria-pressed', m === 'area');
+  if (m === 'area') swathL.clearLayers(); else drawSwath();
+  tools(); drawAoi();
+}
+function tools() {
+  const d = draft !== null; map.doubleClickZoom[d ? 'disable' : 'enable'](); $('mapbox').classList.toggle('draw', d);
+  $('undo').hidden = !d || !draft.length; $('done').hidden = !d || draft.length < 3; $('hint').hidden = !d;
+  if (d) $('hint').textContent = draft.length < 3 ? `Tap the corners of your area. ${3 - draft.length} more needed.` : 'Add more corners, or finish.';
+}
+function finish() { const r = draft; draft = null; mode = 'shown'; S.full = false; tools(); setArea(r, false); }
+$('mPoint').onclick = () => setMode('point'); $('mArea').onclick = () => setMode('area');
+$('undo').onclick = () => { draft.pop(); tools(); drawAoi(); }; $('done').onclick = finish;
+map.on('click', e => {
+  const p = [e.latlng.lat, e.latlng.lng];
+  if (draft) { draft.push(p); tools(); drawAoi(); }
+  else if (mode === 'point') setArea([[p[0], O.wrap(p[1])]], false);
+});
+function setArea(ring, go = true) {
+  S.ring = ring; S.sel = null; S.track = null; S.shown = 40; if (ring.length === 1) S.full = false;
+  mode = ring.length === 1 ? 'point' : 'shown'; draft = null; tools();
+  $('mPoint').setAttribute('aria-pressed', ring.length === 1); $('mArea').setAttribute('aria-pressed', ring.length > 1);
+  if (go) ring.length === 1 ? map.setView(ring[0], Math.min(Math.max(map.getZoom(), 5), 7)) : map.fitBounds(L.latLngBounds(ring).pad(.8), { maxZoom: 8 });
+  drawAoi(); run(); cities();
+}
+function drawSwath() {
+  swathL.clearLayers(); const p = all.find(x => x.key === S.sel); if (!p || draft) return;
+  const w = O.swath(p, 230, mid[1]), W = { color: '#fff', interactive: false };
+  L.polygon(w.ring, { ...W, weight: 2, fillColor: '#fff', fillOpacity: .24 }).addTo(swathL);
+  L.polyline(w.track, { ...W, weight: 1.5, dashArray: '3 7', opacity: .85 }).addTo(swathL);
+  const line = w.ring.slice(0, 29).map((a, i) => { const b = w.ring[57 - i]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; });
+  const i = 16, a = line[i], b = line[i + 1], ang = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI;
+  L.marker(a, { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'sat', html: `<i style="transform:rotate(${ang.toFixed(0)}deg)"></i><b>${esc(p.sat)}</b>`, iconSize: null, iconAnchor: [9, 12] }) }).addTo(swathL);
+}
+
+/* ---------- land test ---------- */
+function onLand(lat, lon) {
+  if (!land) return true; lon = O.wrap(lon);
+  for (const q of land) {
+    if (lon < q.b[0] || lon > q.b[2] || lat < q.b[1] || lat > q.b[3]) continue;
+    let c = false;
+    for (const r of q.r) for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const a = r[i], e = r[j]; if ((a[1] > lat) !== (e[1] > lat) && lon < (e[0] - a[0]) * (lat - a[1]) / (e[1] - a[1]) + a[0]) c = !c; }
+    if (c) return true;
+  }
+  return false;
+}
+function isSea(pts) {                                     // no land within about 20 km of any sample
+  const take = pts.length > 14 ? pts.filter((_, i) => i % Math.ceil(pts.length / 14) === 0) : pts;
+  return !take.some(([a, b]) => onLand(a, b) || (pts.length < 4 && [0, 1, 2, 3, 4, 5, 6, 7].some(k => onLand(a + .18 * Math.cos(k * Math.PI / 4), b + .18 * Math.sin(k * Math.PI / 4) / Math.max(.1, Math.cos(a * Math.PI / 180))))));
+}
+
+/* ---------- compute and render ---------- */
+function run() {
+  const [a, b] = range = period(); $('from').value = S.from; $('to').value = S.to;
+  const bad = !(b > a) ? 'The end date must be after the start date.' : b - a > 400 * DAY ? 'Please choose a period of up to 400 days.' : '';
+  $('dmsg').textContent = bad; $('dmsg').hidden = !bad;
+  const pts = O.sample(S.ring); sea = isSea(pts); mid = pts[0];
+  all = bad ? [] : O.passes(pts, a, b, Object.keys(O.SATS), [plan, esa]);
+  save(KEY, keep()); render();
+}
+function filtered() {
+  return all.filter(p => S.groups[p.group] && (!S.track || (S.track.mis === p.mis && S.track.n === p.track)) && (!S.full || p.share > .995) && (!S.sure || p.st[0] === 'yes'));
+}
+const col = g => `--c:var(--${g})`;
+const trackWord = p => p.mis === 'L' ? `path ${p.track}, row ${p.row}` : p.mis === 'N' ? `track ${p.track}` : `orbit ${p.track}`;
+const modeWord = p => p.mis === 'S1' && p.known ? `, ${p.mode}` : '';
+const deg = p => p.ang[1] - p.ang[0] < 1.5 ? `${Math.round((p.ang[0] + p.ang[1]) / 2)}°` : `${p.cross0 ? 0 : Math.round(p.ang[0])}–${Math.round(p.ang[1])}°`;
+function nearest() {
+  const [a, b] = mid; if (!places) return '';
+  let best = null, d = 1e9; const c = Math.cos(a * Math.PI / 180);
+  for (const p of places) { const e = Math.hypot(p[2] - a, O.wrap(p[3] - b) * c) * 111; if (e - Math.log(p[4] + 1) * 1.5 < d) { d = e - Math.log(p[4] + 1) * 1.5; best = [p, e]; } }
+  return !best || best[1] > 250 ? '' : best[1] < 6 ? best[0][0] : `${Math.round(best[1])} km from ${best[0][0]}`;
+}
+const coord = ([a, b]) => `${Math.abs(a).toFixed(2)}° ${a < 0 ? 'S' : 'N'}, ${Math.abs(b).toFixed(2)}° ${O.wrap(b) < 0 ? 'W' : 'E'}`;
+function ago(ms) { const m = Math.round(Math.abs(ms) / 6e4), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m % 60} min` : `${m} min`; }
+
+function hero() {
+  const now = Date.now(), up = view.find(p => p.t > now && p.st[0] !== 'no'), n = nearest(), area = S.ring.length > 1;
+  $('where').textContent = `${area ? 'Your area' : n || 'Your point'}${area && n ? `, ${n.includes('km') ? '' : 'at '}${n}` : ''} · ${coord(mid)}`;
+  if (up) { $('next').textContent = `${dayName(up.t)}, ${hm(up.t)}`; $('until').innerHTML = `${range[0] > now ? 'First' : 'Next'}: <strong>${esc(up.sat)}</strong> in ${ago(up.t - now)}. ${esc(up.st[1])}.`; }
+  else if (view.length) { const p = view[view.length - 1]; $('next').textContent = `${view.length} ${view.length === 1 ? 'pass' : 'passes'}`; $('until').innerHTML = `${p.t < now ? 'Latest' : 'Last'}: <strong>${esc(p.sat)}</strong>, ${dayName(p.t)}, ${hm(p.t)}.`; }
+  else { $('next').textContent = 'No passes'; $('until').textContent = 'Try a longer period or more satellites.'; }
+}
+function timeline() {
+  const [a, b] = range, days = (b - a) / DAY, W = Math.max(200, $('tl').clientWidth - 172), step = [1, 2, 3, 5, 7, 10, 14, 30, 60, 90].find(s => W * s / days > 50) || 120, pc = t => ((t - a) / (b - a) * 100).toFixed(2);
+  let ax = ''; for (let d = ymd(a); ; d = addDays(d, step)) { const t = start(d); if (t > b - (b - a) * .07) break; if (t >= a) ax += `<b style="left:${pc(t)}%">${fmt(t, { day: 'numeric', month: 'short' })}</b>`; }
+  const now = Date.now(), nl = now > a && now < b ? `<s class="now" style="left:${pc(now)}%"></s>` : '';
+  const first = start(addDays(ymd(a), 1)), off = (first - a) / (b - a) * 100;
+  $('tl').classList.toggle('dense', days > 45);
+  $('tl').innerHTML = `<div class="axis"><span></span><div>${ax}</div></div>` + GROUPS.map(([g, n]) =>
+    `<div class="lane${S.groups[g] ? '' : ' off'}" style="${col(g)}"><button class="mis" data-g="${g}" aria-pressed="${!!S.groups[g]}" aria-label="${n}, ${all.filter(p => p.group === g).length} passes"><i></i>${n}<em>${all.filter(p => p.group === g).length}</em></button><div class="trk">${nl}${view.filter(p => p.group === g).map(p => `<button class="${p.st[0]}${p.key === S.sel ? ' on' : ''}" data-k="${p.key}" style="left:${pc(p.t)}%" aria-label="${esc(p.sat)}, ${dayName(p.t)} ${hm(p.t)}, ${esc(p.st[1])}" title="${esc(p.sat)}, ${dayName(p.t)} ${hm(p.t)}"></button>`).join('')}</div></div>`).join('') +
+    `<ul class="key"><li><i></i>Expected or planned</li><li><i class="maybe"></i>Depends on plan</li><li><i class="no"></i>Unlikely or not planned</li></ul>`;
+  const tr = $('tl').querySelectorAll('.trk'); if (days <= 45) tr.forEach(t => { t.style.backgroundImage = 'none'; for (let x = off; x < 100; x += 100 / days) { const i = document.createElement('s'); i.style.cssText = `position:absolute;top:0;bottom:0;width:1px;background:var(--line);left:${x}%`; t.prepend(i); } }); else tr.forEach(t => t.style.backgroundImage = 'none');
+}
+function links(p) {
+  const c = mid, la = c[0].toFixed(3), lo = O.wrap(c[1]).toFixed(3), d = iso(p.t).slice(0, 10), A = (h, t) => `<a class="lnk" target="_blank" rel="noopener" href="${esc(h)}">${t}</a>`;
+  if (p.t < Date.now()) {
+    if (p.mis === 'S2') return A(`https://browser.dataspace.copernicus.eu/?zoom=9&lat=${la}&lng=${lo}&datasetId=S2_L2A_CDAS&fromTime=${d}T00%3A00%3A00.000Z&toTime=${d}T23%3A59%3A59.999Z&layerId=1_TRUE_COLOR&cloudCoverage=100`, 'See it in Copernicus Browser');
+    if (p.mis === 'L') return A(`https://landsatlook.usgs.gov/stac-server/collections/landsat-c2l1/items?bbox=${(la - .02).toFixed(3)},x&limit=10`.replace(/bbox=.*?&/, `bbox=${(lo - .02).toFixed(3)},${(la - .02).toFixed(3)},${(+lo + .02).toFixed(3)},${(+la + .02).toFixed(3)}&`) + `&datetime=${d}T00:00:00Z/${d}T23:59:59Z`, 'USGS scene record (JSON)');
+    return A(`https://search.asf.alaska.edu/#/?searchType=Geographic%20Search&dataset=${p.mis === 'N' ? 'NISAR' : 'SENTINEL-1'}&polygon=POINT(${lo}%20${la})&start=${d}T00:00:00Z&end=${d}T23:59:59Z&resultsLoaded=true&zoom=6&center=${lo},${la}`, 'Find it in ASF Vertex');
+  }
+  if (p.mis === 'S1' || p.mis === 'S2') return '';
+  return p.mis === 'N' ? A('https://nisar-docs.asf.alaska.edu/observation-plan/', 'NISAR observation plan') : '';
+}
+function box(p) {
+  const sar = O.MIS[p.mis].sar, cyc = O.MIS[p.mis].days, rep = [];
+  O.passes([mid], p.t + DAY / 2, p.t + 2.1 * cyc * DAY, Object.keys(O.SATS).filter(i => O.SATS[i].mis === p.mis), [esa]).forEach(x => { if (x.track === p.track && x.asc === p.asc && x.known !== false && rep.length < 4) rep.push(`${fmt(x.t, { day: 'numeric', month: 'short' })} (${x.id})`); });
+  const alt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC' }).format(p.t);
+  const rows = [['UTC time', `${alt}, ${iso(p.t).slice(0, 10)}`], ['Direction', `${p.asc ? 'Ascending, heading north' : 'Descending, heading south'}`],
+    [p.mis === 'L' ? 'Path and row' : p.mis === 'N' ? 'Track' : 'Relative orbit', p.mis === 'L' ? `${p.track} / ${p.row}` : `${p.track}${p.mis === 'S1' ? `, mode ${p.mode}` : ''}`],
+    [sar ? 'Incidence angle' : 'View angle', deg(p) + (sar ? `, looking ${O.MIS[p.mis].side > 0 ? 'right' : 'left'}` : ' from overhead')]];
+  if (S.ring.length > 1) rows.push(['Area covered', p.share > .995 ? 'All of it' : `About ${Math.max(1, Math.round(p.share * 100))}%`]);
+  if (p.sun !== null) rows.push(['Sun height', `${p.sun.toFixed(0)}°`]);
+  if (rep.length) rows.push(['Same track again', rep.join(', ')]);
+  return `<div class="box"><dl>${rows.map(r => `<dt>${r[0]}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl><p>${esc(p.st[2])}${p.edge < 5 && S.ring.length === 1 ? ' Your point is within 5 km of the swath edge, so it may just miss the image.' : ''}</p><div class="row">${links(p)}<button class="lnk" data-track="1">Only this ${p.mis === 'L' ? 'path' : 'track'}</button></div></div>`;
+}
+function list() {
+  let day = '', h = '';
+  for (const p of view.slice(0, S.shown)) {
+    const d = longDay(p.t); if (d !== day) { h += `<h3 class="day">${d}</h3>`; day = d; }
+    const on = p.key === S.sel;
+    h += `<div class="ps${on ? ' on' : ''}" style="${col(p.group)}" id="r-${p.key}"><button data-k="${p.key}" aria-expanded="${on}"><time>${hm(p.t)}</time><span class="n"><i class="${p.st[0]}"></i>${esc(p.sat)}</span><span class="s ${p.st[0]}">${esc(p.st[1])}</span><span class="m">${p.asc ? 'Ascending' : 'Descending'}, ${trackWord(p)}${modeWord(p)}, ${O.MIS[p.mis].sar ? 'incidence' : 'view'} ${deg(p)}${S.ring.length > 1 ? `, covers ${p.share > .995 ? 'all' : Math.max(1, Math.round(p.share * 100)) + '%'}` : ''}</span></button>${on ? box(p) : ''}</div>`;
+  }
+  if (!view.length && all.length) h = '<p class="empty">No passes match these filters.</p>';
+  if (!view.length && !all.length) h = '<p class="empty">Nothing to show for this period.</p>';
+  if (view.length > S.shown) h += `<button class="chip more" id="more">Show ${Math.min(80, view.length - S.shown)} more</button>`;
+  $('list').innerHTML = h; $('count').textContent = `${view.length} ${view.length === 1 ? 'pass' : 'passes'}`;
+}
+function render() {
+  for (const p of all) p.st = status(p);
+  view = filtered();
+  if (!view.some(p => p.key === S.sel)) { const now = Date.now(); S.sel = (view.find(p => p.t > now && p.st[0] !== 'no') || view.find(p => p.st[0] !== 'no') || view[0] || {}).key || null; }
+  $('presets').innerHTML = PRE.map(([k, n]) => `<button class="chip" data-p="${k}" aria-pressed="${S.preset === k}">${n}</button>`).join('');
+  $('filters').innerHTML = `<button class="chip" data-f="sure" aria-pressed="${S.sure}">Expected only</button>` + (S.ring.length > 1 ? `<button class="chip" data-f="full" aria-pressed="${S.full}">Whole area covered</button>` : '') + (S.track ? `<button class="chip" data-f="track" aria-pressed="true">Only ${S.track.mis === 'L' ? 'path' : 'track'} ${S.track.n} ✕</button>` : '');
+  $('tz').textContent = S.utc ? 'UTC' : 'Local'; hero(); timeline(); list(); drawSwath();
+}
+function pick(k, scroll) {
+  S.sel = k; const i = view.findIndex(p => p.key === k); if (i >= S.shown) S.shown = i + 10;
+  timeline(); list(); drawSwath(); if (map.getZoom() > 7) map.setView(mid, 6);
+  if (scroll) { const e = $('r-' + k); e && e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }
+}
+
+/* ---------- events ---------- */
+$('presets').onclick = e => { const b = e.target.closest('[data-p]'); if (b) { S.preset = b.dataset.p; S.sel = null; S.shown = 40; run(); } };
+$('filters').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; const f = b.dataset.f; if (f === 'track') S.track = null; else S[f] = !S[f]; render(); };
+$('from').onchange = $('to').onchange = () => { if (!$('from').value || !$('to').value) return; S.preset = null; S.from = $('from').value; S.to = $('to').value; S.sel = null; S.shown = 40; run(); };
+$('tz').onclick = () => { S.utc = !S.utc; run(); };
+$('tl').onclick = e => { const g = e.target.closest('[data-g]'); if (g) { const k = g.dataset.g; S.groups[k] = S.groups[k] ? 0 : 1; save(KEY, keep()); render(); const f = $('tl').querySelector(`[data-g=${k}]`); f && f.focus({ preventScroll: true }); return; } const b = e.target.closest('[data-k]'); if (b) pick(b.dataset.k, true); };
+$('list').onclick = e => {
+  if (e.target.id === 'more') { S.shown += 80; return list(); }
+  if (e.target.closest('[data-track]')) { const p = all.find(x => x.key === S.sel); S.track = { mis: p.mis, n: p.track }; return render(); }
+  const b = e.target.closest('[data-k]'); if (!b) return; const k = b.dataset.k;
+  if (k === S.sel) { b.parentNode.classList.toggle('on'); const x = b.parentNode.querySelector('.box'); if (x) x.hidden = !x.hidden; b.setAttribute('aria-expanded', !x || !x.hidden); } else pick(k, false);
+};
+
+/* ---------- search and area input ---------- */
+const big = rs => { const ar = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)); return rs.sort((a, b) => ar(b) - ar(a))[0]; };
+const clean = r => { const o = r.map(p => [+p[1], +p[0]]); if (o.length > 3 && o[0][0] === o[o.length - 1][0] && o[0][1] === o[o.length - 1][1]) o.pop(); return o; };
+function parseArea(t) {
+  t = t.trim(); let rings = [], pt = null, m;
+  if (t[0] === '{') { const walk = g => { if (!g) return; if (g.type === 'FeatureCollection') g.features.forEach(walk); else if (g.type === 'Feature') walk(g.geometry); else if (g.type === 'GeometryCollection') g.geometries.forEach(walk); else if (g.type === 'Polygon') rings.push(g.coordinates[0]); else if (g.type === 'MultiPolygon') g.coordinates.forEach(p => rings.push(p[0])); else if (g.type === 'Point') pt = pt || g.coordinates; }; walk(JSON.parse(t)); }
+  else if (t[0] === '<') { const d = new DOMParser().parseFromString(t, 'text/xml'); for (const c of d.getElementsByTagName('coordinates')) { const r = c.textContent.trim().split(/\s+/).map(s => s.split(',').map(Number)); if (r.length > 2) rings.push(r); else pt = pt || r[0]; } }
+  else if ((m = t.match(/^(?:SRID=\d+;)?\s*POINT\s*Z?\s*\(\s*(-?[\d.]+)\s+(-?[\d.]+)/i))) pt = [m[1], m[2]];
+  else if (/POLYGON/i.test(t)) for (const x of t.matchAll(/\(\s*((?:-?[\d.]+(?:\s+-?[\d.]+)+\s*,?\s*)+)\)/g)) rings.push(x[1].trim().split(/\s*,\s*/).map(s => s.split(/\s+/).map(Number)));
+  const out = rings.length ? clean(big(rings)) : pt ? [[+pt[1], +pt[0]]] : null;
+  if (!out || out.some(p => !isFinite(p[0]) || !isFinite(p[1]) || Math.abs(p[0]) > 90 || Math.abs(p[1]) > 360)) throw 0;
+  return out;
+}
+let hits = [];
+const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const country = (() => { let d; try { d = new Intl.DisplayNames(['en'], { type: 'region' }); } catch {} return c => { try { return d.of(c); } catch { return c; } }; })();
+function search() {
+  const v = $('q').value.trim(), m = v.match(/^(-?\d{1,2}(?:[.,]\d+)?)\s*°?\s*([NS])?[\s,;]+(-?\d{1,3}(?:[.,]\d+)?)\s*°?\s*([EW])?$/i); hits = [];
+  if (m) { let a = +m[1].replace(',', '.'), b = +m[3].replace(',', '.'); if (/s/i.test(m[2] || '')) a = -a; if (/w/i.test(m[4] || '')) b = -b; if (Math.abs(a) <= 90 && Math.abs(b) <= 180) hits = [[coord([a, b]), 'Go to point', [[a, b]]]]; }
+  else if (/^[{<]|^(SRID|POINT|POLYGON|MULTIPOLYGON)/i.test(v)) { try { const r = parseArea(v); hits = [[r.length === 1 ? 'Use this point' : `Use this area, ${r.length} corners`, '', r]]; } catch { hits = [['That geometry could not be read', '', null]]; } }
+  else if (v.length > 1 && places) { const n = norm(v), A = [], B = []; for (const p of places) { const x = p[5] || (p[5] = norm(p[0])); if (x.startsWith(n)) A.push(p); else if (B.length < 7 && x.includes(n)) B.push(p); if (A.length > 6) break; } hits = A.concat(B).slice(0, 7).map(p => [p[0], country(p[1]), [[p[2], p[3]]]]); if (!hits.length) hits = [['No town found', 'Try coordinates', null]]; }
+  $('hits').hidden = !hits.length; $('hits').innerHTML = hits.map((h, i) => `<li><button data-i="${i}">${esc(h[0])}<span>${esc(h[1])}</span></button></li>`).join('');
+}
+const go = i => { const h = hits[i]; if (!h || !h[2]) return; $('hits').hidden = true; $('q').value = ''; $('q').blur(); setArea(h[2]); };
+$('q').oninput = search; $('q').onfocus = search; $('q').onkeydown = e => { if (e.key === 'Enter') go(0); if (e.key === 'Escape') $('hits').hidden = true; if (e.key === 'ArrowDown') { const b = $('hits').querySelector('button'); b && b.focus(); } };
+$('hits').onclick = e => { const b = e.target.closest('[data-i]'); if (b) go(+b.dataset.i); };
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.find')) $('hits').hidden = true; });
+L.DomEvent.disableClickPropagation(document.querySelector('.find')); L.DomEvent.disableClickPropagation(document.querySelector('.tools'));
+$('farea').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const r = parseArea(await f.text()); setArea(r); $('amsg').textContent = `Loaded ${f.name}.`; } catch { $('amsg').textContent = 'No polygon or point in longitude/latitude was found in that file.'; } e.target.value = ''; };
+
+/* ---------- ESA plans ---------- */
+function parsePlan(text, file) {
+  const d = new DOMParser().parseFromString(text, 'text/xml'), out = {}, title = (d.getElementsByTagName('name')[0] || {}).textContent || '';
+  const guess = ((file + ' ' + title).match(/s[12][a-d]/i) || [''])[0].toUpperCase(), T = s => Date.parse(s.trim().replace(' ', 'T').replace(/Z$/, '').slice(0, 23) + 'Z');
+  for (const p of d.getElementsByTagName('Placemark')) {
+    const v = {}; for (const x of p.getElementsByTagName('Data')) v[x.getAttribute('name')] = x.textContent.trim(); for (const x of p.getElementsByTagName('SimpleData')) v[x.getAttribute('name')] = x.textContent.trim();
+    const a = T(v.ObservationTimeStart || ''), b = T(v.ObservationTimeStop || ''), id = (v.SatelliteId || guess).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!a || !b || !O.SATS[id] || /CAL|DARK|VIC/i.test(v.Mode || '')) continue;
+    (out[id] = out[id] || { takes: [] }).takes.push([a, b, (v.Mode || '').toUpperCase(), v.Polarisation || '']);
+  }
+  for (const k in out) { const t = out[k].takes; out[k].cov = [[Math.min(...t.map(x => x[0])), Math.max(...t.map(x => x[1]))]]; }
+  return out;
+}
+function planNote(extra = '') {
+  const k = Object.keys(plan), f = t => fmt(t, { day: 'numeric', month: 'short' }), end = i => Math.max(...esa[i].cov.map(c => c[1])); $('clrplan').hidden = !k.length;
+  if (esaAt) $('auto').textContent = `Last refreshed ${fmt(esaAt, { day: 'numeric', month: 'long', year: 'numeric' })}. Known until: ${Object.keys(esa).map(i => `${O.SATS[i].name} ${f(end(i))}`).join(', ')}.`;
+  $('plans').textContent = extra + (k.length ? 'Your files: ' + k.map(i => `${O.SATS[i].name}, ${f(plan[i].cov[0][0])} to ${f(plan[i].cov[0][1])}`).join('; ') + '.' : '');
+}
+function readEsa(t) {                                    // plans.csv, made from ESA's KML files
+  const out = {}; for (const l of t.split('\n').slice(1)) {
+    const [id, a, b, m, pol] = l.split(';'); if (!b) continue;
+    if (id === 'INFO') { esaAt = a * 1000; continue; }
+    if (!O.SATS[id]) continue; const o = out[id] = out[id] || { cov: [], takes: [] };
+    m === 'COVER' ? o.cov.push([a * 1000, b * 1000]) : o.takes.push([a * 1000, b * 1000, m, pol]);
+  } return out;
+}
+$('fplan').onchange = async e => {
+  let bad = 0; for (const f of e.target.files) { $('plans').textContent = `Reading ${f.name}…`; try { const r = parsePlan(await f.text(), f.name); if (!Object.keys(r).length) bad++; Object.assign(plan, r); } catch { bad++; } }
+  e.target.value = ''; save(KEY + '-plan', plan); planNote(bad ? `${bad} file${bad > 1 ? 's' : ''} held no ESA acquisitions. ` : ''); run();
+};
+$('clrplan').onclick = () => { plan = {}; save(KEY + '-plan', plan); planNote(); run(); };
+
+/* ---------- fetching newer plans ----------
+   ESA's server sends no CORS headers, so a page cannot read its files. Two hosts:
+   - GitHub Pages: a GitHub Actions workflow (update-plans.yml) rebuilds plans.csv and redeploys. The button opens
+     that workflow's page, where someone with write access presses Run workflow; this page then polls for the new file.
+   - Claude artifact: the owner's button starts an on-demand Claude task that replaces plans.csv. */
+const WEB = !window.claude;
+const REPO = (() => { const h = location.hostname, p = location.pathname.split('/')[1]; return h.endsWith('.github.io') ? `${h.split('.')[0]}/${p || h}` : 'agrisB/overpass'; })();
+const FLOW = `https://github.com/${REPO}/actions/workflows/update-plans.yml`;
+const TASK = 'trig_01DcoaJi2kEXLmiBNDoDoZYX', CCR = 'Claude Code Remote', OLD = 2 * DAY, LATE = 15 * 6e4;
+const ask = { at: 0, hush: 0, seen: 0, ...load(KEY + '-ask') }; let owner = false, note = '', busy = false;
+const put = o => { Object.assign(ask, o); save(KEY + '-ask', ask); };
+function fresh() {
+  const now = Date.now(), age = now - esaAt, n = Math.floor(age / DAY), run = ask.at && ask.at > esaAt, late = run && now - ask.at > LATE; let t = '', go = '', no = '';
+  if (WEB) owner = !!ask.remind;
+  if (!esaAt) t = '';
+  else if (WEB && run && !late) { t = 'On GitHub, open Run workflow and press the green Run workflow button. The new plans appear here about 3 minutes later.'; go = 'Open GitHub'; no = 'Cancel'; }
+  else if (WEB && late) { t = 'No new plans have arrived. On GitHub, check whether the workflow ran and if it failed.'; go = 'Open GitHub'; no = 'Dismiss'; }
+  else if (note) { t = note; go = busy ? '' : 'Try again'; no = busy ? '' : 'Close'; }
+  else if (run && !late) t = 'Claude is fetching ESA’s latest plans. This usually takes a few minutes, and the page reloads by itself when they arrive.';
+  else if (late) { t = 'The new plans have not arrived yet. If Claude sent you a message about it, start there.'; go = 'Try again'; no = 'Dismiss'; }
+  else if (ask.at && ask.seen < esaAt) { t = `ESA’s plans are up to date, refreshed at ${hm(esaAt)}.`; no = 'OK'; }
+  else if (age > OLD && now > ask.hush) { t = `ESA’s plans here are ${n} days old, and ESA has probably posted newer ones. ${WEB ? 'Update them on GitHub?' : 'Download the latest?'}`; go = WEB ? 'Update on GitHub' : 'Download latest'; no = 'Not now'; }
+  $('fresh').hidden = !owner || !t; $('ftxt').textContent = t; $('fgo').hidden = !go; $('fgo').textContent = go; $('fno').hidden = !no; $('fno').textContent = no;
+  $('fnow').hidden = !owner && !WEB; $('fnow').disabled = !!(busy || (run && !late)); $('fnow').textContent = run && !late ? (WEB ? 'Waiting for GitHub…' : 'Fetching…') : WEB ? 'Update plans on GitHub' : 'Download latest plans';
+  $('fother').hidden = WEB || owner || !(esaAt && age > OLD); $('tremind').hidden = !WEB; $('remind').checked = !!ask.remind;
+  poll(WEB && run && !late);
+}
+let pollT = 0;
+function poll(on) {                                   // after a GitHub run is asked for, look for the new file every 30 s
+  if (!on) { clearInterval(pollT); pollT = 0; return; } if (pollT) return;
+  pollT = setInterval(async () => {
+    if (document.visibilityState !== 'visible') return;
+    try { const t = await (await fetch('plans.csv?t=' + Date.now(), { cache: 'no-store' })).text(), m = t.match(/\nINFO;(\d+)/);
+      if (m && m[1] * 1000 > esaAt) { esa = readEsa(t); for (const i in esa) if (!esa[i].cov.length) delete esa[i]; planNote(); S.sel = null; run(); fresh(); } } catch {}
+  }, 3e4);
+}
+function openFlow() { const a = document.createElement('a'); a.href = FLOW; a.target = '_blank'; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove(); put({ at: Date.now() }); fresh(); }
+const why = c => ({
+  needs_reauth: 'Claude Code Remote needs to be reconnected: claude.ai, Settings, Connectors.', server_not_connected: 'Claude Code Remote is not connected: check claude.ai, Settings, Connectors.',
+  selection_required: 'Choose which Claude Code Remote connection to use, then try again.', approval_required: 'Nothing was started, because it needs your approval.', consent_required: 'Nothing was started, because it needs your approval.', not_in_manifest: 'Nothing was started, because this page is not allowed to start Claude tasks.',
+  blocked_by_policy: 'Starting a Claude task is not available for this account.', tool_error: 'Claude could not start the download task. It may have been deleted or paused.', rate_limited: 'Too many tries. Wait a minute and try again.'
+}[c] || (['server_unavailable', 'upstream_error', 'cancelled'].includes(c) ? 'No answer came back, so the download may or may not have started. Wait a few minutes before trying again.' : 'This view cannot start the download. Open the app in Claude and try again.'));
+async function getPlans() {
+  if (busy) return; busy = true; note = 'Starting the download. Claude may ask for your permission…'; fresh();
+  try {
+    const m = await window.claude?.use?.('mcp'); if (!m) throw { code: 'none' };
+    await m.callTool(CCR, 'fire_trigger', { trigger_id: TASK, text: 'Started from the app. If the claude-artifacts tools are not available in this session, use the Artifact tool it does have to replace only plans.csv in the same artifact, keeping every other file.' });
+    note = ''; put({ at: Date.now() });
+  } catch (e) { note = why(e && e.code); }
+  busy = false; fresh();
+}
+$('fgo').onclick = $('fnow').onclick = () => WEB ? openFlow() : getPlans();
+$('remind').onchange = e => { put({ remind: e.target.checked, hush: 0 }); fresh(); };
+$('fno').onclick = () => { if (note) note = ''; else if (ask.at && ask.at > esaAt) put({ at: 0, hush: Date.now() + DAY }); else if (ask.at && ask.seen < esaAt) put({ at: 0, seen: esaAt }); else put({ hush: Date.now() + DAY }); fresh(); };
+if (WEB) { $('src').hidden = false; $('src').innerHTML = `Code and plan updates: <a href="https://github.com/${esc(REPO)}" target="_blank" rel="noopener">github.com/${esc(REPO)}</a>.`; }
+(async () => { if (WEB) return fresh(); try { const u = await window.claude?.use?.('user'); owner = !!(u && await u.isOwner()); } catch {} fresh(); })();
+
+/* ---------- export ---------- */
+const table = sep => [['satellite', 'utc_time', 'status', 'direction', 'track_or_path', 'row', 'mode', 'polarisation', 'angle_min_deg', 'angle_max_deg', 'coverage_pct', 'sun_elevation_deg']].concat(view.map(p => [p.sat, iso(p.t), p.st[1], p.asc ? 'ascending' : 'descending', p.track, p.row ?? '', p.mode, p.pol, p.cross0 ? 0 : p.ang[0].toFixed(1), p.ang[1].toFixed(1), Math.round(p.share * 100), p.sun === null ? '' : p.sun.toFixed(1)])).map(r => r.join(sep)).join('\n');
+const flash = (b, t) => { const o = b.dataset.t || (b.dataset.t = b.textContent); b.textContent = t; setTimeout(() => b.textContent = o, 1800); };
+$('copy').onclick = async e => { try { await navigator.clipboard.writeText(table('\t')); flash(e.target, 'Copied'); } catch { flash(e.target, 'Copy blocked'); } };
+const saveFile = async (b, filename, data) => {
+  if (!downloads) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type: filename.endsWith('.ics') ? 'text/calendar' : 'text/csv' })); a.download = filename; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2e3); return; }
+  try { await downloads.save({ filename, data }); } catch { flash(b, 'Not saved'); } };
+if (WEB) $('csv').hidden = $('ics').hidden = false;
+$('csv').onclick = e => saveFile(e.target, 'overpasses.csv', table(','));
+$('ics').onclick = e => { const f = t => iso(t).replace(/[-:]/g, ''); saveFile(e.target, 'overpasses.ics', ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Overpass//EN', ...view.filter(p => p.st[0] !== 'no').flatMap(p => ['BEGIN:VEVENT', `UID:${p.key}@overpass`, `DTSTAMP:${f(Date.now())}`, `DTSTART:${f(p.t)}`, `DTEND:${f(p.t + 3e5)}`, `SUMMARY:${p.sat} pass (${p.st[1].toLowerCase()})`, `DESCRIPTION:${p.asc ? 'Ascending' : 'Descending'}\\, ${trackWord(p).replace(',', '\\,')}`, `GEO:${mid[0].toFixed(4)};${O.wrap(mid[1]).toFixed(4)}`, 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n')); };
+window.claude?.use?.('downloads').then(d => { downloads = d; $('csv').hidden = $('ics').hidden = !d; }).catch(() => {});
+
+/* ---------- start ---------- */
+function boot(h) {
+  const s = h && h.ring ? h : load(KEY);
+  if (s && Array.isArray(s.ring) && s.ring.length) { Object.assign(S, s); S.groups = { S1: 1, S2: 1, L8: 1, L9: 1, NI: 1, ...s.groups }; }
+  plan = load(KEY + '-plan') || {}; for (const i in plan) if (!plan[i].cov) delete plan[i]; planNote();
+  if (S.ring.length > 1) map.fitBounds(L.latLngBounds(S.ring).pad(.8), { maxZoom: 8 }); else map.setView(S.ring[0], 5);
+  mode = S.ring.length === 1 ? 'point' : 'shown'; $('mPoint').setAttribute('aria-pressed', S.ring.length === 1); $('mArea').setAttribute('aria-pressed', S.ring.length > 1);
+  drawAoi(); run();
+  fetch(WEB ? 'plans.csv?t=' + Math.floor(Date.now() / 6e4) : 'plans.csv', { cache: 'no-cache' }).then(r => r.ok ? r.text() : '').then(t => { esa = readEsa(t); for (const i in esa) if (!esa[i].cov.length) delete esa[i]; planNote(); S.sel = null; run(); fresh(); }).catch(() => {});
+  fetch('world.json').then(r => r.json()).then(w => {
+    const f = n => topojson.feature(w, w.objects[n]), g = f('land'), o = { maxZoom: 12, indexMaxZoom: 4, tolerance: 3, buffer: 64 };
+    vt = {}; for (const n of ['land', 'lakes', 'rivers', 'borders']) vt[n] = geojsonvt(n === 'land' ? g : f(n), o);
+    land = []; const add = p => { const b = [999, 999, -999, -999]; for (const [x, y] of p[0]) { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; } land.push({ b, r: p }); };
+    for (const x of g.features || [g]) { const q = x.geometry || x; if (q.type === 'Polygon') add(q.coordinates); else if (q.type === 'MultiPolygon') q.coordinates.forEach(add); else if (q.geometries) q.geometries.forEach(z => z.type === 'Polygon' ? add(z.coordinates) : z.coordinates.forEach(add)); }
+    base.redraw(); run();
+  }).catch(() => { $('hint').hidden = false; $('hint').textContent = 'The map outline did not load. Passes still work.'; });
+  fetch('places.csv').then(r => r.text()).then(t => { places = t.trim().split('\n').slice(1).map(l => { const p = l.split(';'); return [p[0], p[1], +p[2], +p[3], +p[4]]; }); cities(); hero(); }).catch(() => {});
+}
+setInterval(() => { if (document.visibilityState === 'visible') { hero(); fresh(); } }, 3e4);
+let rw = 0; new ResizeObserver(() => { map.invalidateSize({ animate: false }); if (Math.abs($('tl').clientWidth - rw) > 4) { rw = $('tl').clientWidth; if (all.length) timeline(); } }).observe($('mapbox'));
+window.claude?.hot?.snapshot?.(() => keep());
+window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.hot?.data ?? {});
+}

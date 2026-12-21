@@ -1,0 +1,17 @@
+{
+  "name": "Overpass: satellite overpass planner",
+  "short_name": "Overpass",
+  "description": "When Sentinel-1, Sentinel-2, Landsat 8, Landsat 9 and NISAR image a place, ahead or in the past.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d2b33",
+  "theme_color": "#0d2b33",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

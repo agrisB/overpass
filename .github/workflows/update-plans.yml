@@ -1,0 +1,70 @@
+# Fetches ESA's latest Sentinel-1 and Sentinel-2 acquisition plans and publishes the app to GitHub Pages.
+# Runs when code is pushed to main, and when someone presses "Run workflow" on the Actions tab
+# (the app's "Update on GitHub" button opens that page).
+name: Update plans and publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # Uncomment for an automatic daily update (04:23 UTC):
+  # schedule:
+  #   - cron: '23 4 * * *'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Collect the site files
+        run: |
+          mkdir _site
+          cp -r index.html app.js engine.js lib.js leaflet.css world.json places.csv plans.csv sw.js manifest.webmanifest fonts icons _site/
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}-${GITHUB_RUN_ID}/" _site/sw.js
+
+      - name: Fetch ESA's latest plans
+        env:
+          EVENT: ${{ github.event_name }}
+          SITE: ${{ steps.pages.outputs.base_url }}
+        run: |
+          if python3 scripts/refresh_plans.py fresh.csv; then
+            mv fresh.csv _site/plans.csv
+            exit 0
+          fi
+          # A run started for new plans fails, so the published site keeps its last good plans.
+          if [ "$EVENT" != push ]; then exit 1; fi
+          # A code change is still published, with the plans that are online now.
+          echo "::warning::Could not refresh ESA's plans. Publishing with the plans already online."
+          if curl -fsSL -o live.csv "$SITE/plans.csv?t=$(date +%s)" && grep -q '^INFO;' live.csv; then
+            mv live.csv _site/plans.csv
+          else
+            echo "::warning::Using plans.csv from the repository."
+          fi
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
