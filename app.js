@@ -127,24 +127,62 @@ function setArea(ring, go = true, src = '') {
   drawAoi(); run(); cities();
 }
 function drawSwath() {
-  swathL.clearLayers(); gtrack = null; gtLabel(); const p = all.find(x => x.key === S.sel); if (!p || draft) return;
+  swathL.clearLayers(); gtrack = null; trackMarks(); const p = all.find(x => x.key === S.sel); if (!p || draft) return;
   const w = O.swath(p, 230, mid[1]), W = { color: '#fff', interactive: false };
   L.polygon(w.ring, { ...W, weight: 2, fillColor: '#fff', fillOpacity: .24 }).addTo(swathL);
-  L.polyline(w.track, { ...W, weight: 1.5, dashArray: '3 7', opacity: .85 }).addTo(swathL); gtrack = w.track; gtLabel();
-  const line = w.ring.slice(0, 29).map((a, i) => { const b = w.ring[57 - i]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; });
-  const i = 16, a = line[i], b = line[i + 1], ang = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI;
-  L.marker(a, { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'sat', html: `<i style="transform:rotate(${ang.toFixed(0)}deg)"></i><b>${esc(p.sat)}</b>`, iconSize: null, iconAnchor: [9, 12] }) }).addTo(swathL);
+  L.polyline(w.track, { ...W, weight: 1.5, dashArray: '3 7', opacity: .85 }).addTo(swathL);
+  gtrack = w.track; gmid = w.ring.slice(0, 29).map((a, i) => { const b = w.ring[57 - i]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }); gname = p.sat; trackMarks();
 }
 
-let gtrack = null, gtMark = null;
-function gtLabel() {                                  // "Ground track" along the dashed line, at the in-view vertex nearest the map centre
-  if (gtMark) { gtMark.remove(); gtMark = null; } if (!gtrack || !swathL.getLayers().length) return;
-  const sz = map.getSize(), c = sz.divideBy(2), me = map.latLngToContainerPoint(S.ring[0]), P = gtrack.map(g => map.latLngToContainerPoint(g)); let k = -1, d = 1e9;
-  P.forEach((q, i) => { if (i && i < P.length - 1 && q.x > 70 && q.x < sz.x - 70 && q.y > 70 && q.y < sz.y - 40 && q.distanceTo(me) > 80) { const e = q.distanceTo(c); if (e < d) { d = e; k = i; } } });
-  if (k < 0) return; const a = P[k - 1], b = P[k + 1]; let ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
-  gtMark = L.marker(gtrack[k], { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'gt', html: `<span style="transform:translate(-50%,-140%) rotate(${ang.toFixed(1)}deg)">Ground track</span>`, iconSize: [0, 0] }) }).addTo(map);
+/* The flight-direction arrow and the "Ground track" label both sit on the dashed ground track, placed in screen
+   pixels so they stay in view: the arrow a little ahead of the point (or area centre), the label a little behind it. */
+let gtrack = null, gmid = null, gname = '', gtMark = null, satMark = null;
+function along(P, s) {                                  // point and unit direction at arc length s (px) along a screen polyline
+  if (s < 0) return null;
+  for (let i = 0, acc = 0; i < P.length - 1; i++) {
+    const dx = P[i + 1].x - P[i].x, dy = P[i + 1].y - P[i].y, d = Math.hypot(dx, dy);
+    if (d && acc + d >= s) { const f = (s - acc) / d; return { x: P[i].x + dx * f, y: P[i].y + dy * f, tx: dx / d, ty: dy / d, i: f < .5 ? i : i + 1 }; }
+    acc += d;
+  }
+  return null;
 }
-map.on('moveend zoomend', gtLabel);
+function nearestS(P, q) {                               // arc length of the point on the polyline closest to q
+  let best = 1e18, sBest = 0;
+  for (let i = 0, acc = 0; i < P.length - 1; i++) {
+    const dx = P[i + 1].x - P[i].x, dy = P[i + 1].y - P[i].y, d2 = dx * dx + dy * dy, d = Math.sqrt(d2);
+    const f = d2 ? Math.max(0, Math.min(1, ((q.x - P[i].x) * dx + (q.y - P[i].y) * dy) / d2)) : 0, e = Math.hypot(P[i].x + dx * f - q.x, P[i].y + dy * f - q.y);
+    if (e < best) { best = e; sBest = acc + f * d; } acc += d;
+  }
+  return sBest;
+}
+function trackMarks() {
+  for (const m of [gtMark, satMark]) if (m) m.remove(); gtMark = satMark = null;
+  if (!gtrack || !swathL.getLayers().length) return;
+  const sz = map.getSize(), P = gtrack.map(g => map.latLngToContainerPoint(g)), me = map.latLngToContainerPoint(mid), s0 = nearestS(P, me);
+  const inView = q => q && q.x > 60 && q.x < sz.x - 60 && q.y > 70 && q.y < sz.y - 50;
+  const ll = q => map.containerPointToLatLng([q.x, q.y]);
+  let a = [130, 220, 320, -130, -220].map(o => along(P, s0 + o)).find(inView), sA = null;
+  if (!a) {                                             // the point is far off screen: use the in-view spot nearest the centre
+    let best = 1e9; for (let s = 0; s < 2e4; s += 30) { const q = along(P, s); if (!q) break; const e = Math.hypot(q.x - sz.x / 2, q.y - sz.y / 2); if (inView(q) && e < best) { best = e; a = q; sA = s; } }
+  }
+  if (a) {
+    if (sA === null) sA = nearestS(P, a);
+    const deg = Math.atan2(a.tx, -a.ty) * 180 / Math.PI; let nx = -a.ty, ny = a.tx;      // a normal to the track on screen
+    const c = gmid && gmid[a.i] ? map.latLngToContainerPoint(gmid[a.i]) : null;
+    if (c && Math.hypot(c.x - a.x, c.y - a.y) > 10) { if (nx * (c.x - a.x) + ny * (c.y - a.y) > 0) { nx = -nx; ny = -ny; } }   // radar: name away from the imaged strip
+    else if (nx < 0) { nx = -nx; ny = -ny; }                                                   // centred swath: name to the right
+    const lw = 8.6 * gname.length + 16, lx = a.x + nx * 20 + (nx - 1) * lw / 2, ly = a.y + ny * 20 + (ny - 1) * 12;   // rough label box
+    if (lx < 4 || lx + lw > sz.x - 4 || ly < 4 || ly + 24 > sz.y - 4) { nx = -nx; ny = -ny; }                    // would not fit: other side
+    satMark = L.marker(ll(a), { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'sat', iconSize: [0, 0],
+      html: `<svg viewBox="-12 -12 24 24" width="24" height="24" style="transform:rotate(${deg.toFixed(1)}deg)" aria-hidden="true"><path d="M0-11 8.5 2.5H3V11H-3V2.5H-8.5Z"/></svg><b style="left:${(nx * 20).toFixed(1)}px;top:${(ny * 20).toFixed(1)}px;transform:translate(${((nx - 1) * 50).toFixed(1)}%,${((ny - 1) * 50).toFixed(1)}%)">${esc(gname)}</b>` }) }).addTo(swathL);
+  }
+  const g = [-170, -300, -440].map(o => along(P, s0 + o)).concat(a ? [200, 330].map(o => along(P, sA + o)) : [])
+    .find(q => inView(q) && Math.hypot(q.x - me.x, q.y - me.y) > 80 && (!a || Math.hypot(q.x - a.x, q.y - a.y) > 140));
+  if (!g) return;
+  let ang = Math.atan2(g.ty, g.tx) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+  gtMark = L.marker(ll(g), { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'gt', html: `<span style="transform:translate(-50%,-140%) rotate(${ang.toFixed(1)}deg)">Ground track</span>`, iconSize: [0, 0] }) }).addTo(map);
+}
+map.on('moveend zoomend', trackMarks);
 
 /* ---------- land test ---------- */
 function onLand(lat, lon) {
@@ -275,7 +313,7 @@ function setBare(b) {
 }
 $('ptog').onclick = () => setBare(!bare);
 setBare(bare);
-map.on('resize', () => { cities(); gtLabel(); });
+map.on('resize', () => { cities(); trackMarks(); });
 
 /* ---------- events ---------- */
 $('presets').onclick = e => { const b = e.target.closest('[data-p]'); if (b) { S.preset = b.dataset.p; S.sel = null; S.shown = 40; run(); } };

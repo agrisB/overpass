@@ -58,9 +58,9 @@ main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1
 .city{white-space:nowrap;color:#fff;font-size:13px;font-weight:550;text-shadow:0 0 3px #3d0f1a,0 0 3px #3d0f1a,0 1px 2px #3d0f1a;line-height:14px}
 .city::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#fff;margin:0 5px 2px 0}
 .gt{position:relative}.gt span{position:absolute;left:0;top:0;white-space:nowrap;color:#fff;font-size:13px;font-weight:600;letter-spacing:.01em;text-shadow:0 0 3px #0d2b33,0 0 3px #0d2b33,0 1px 2px #0d2b33;transform-origin:50% 140%}
-.sat{display:flex;align-items:center;gap:6px;white-space:nowrap;font-weight:700;font-size:14px;color:#0d2b33}
-.sat i{width:0;height:0;border:9px solid transparent;border-bottom:17px solid #fff;border-top:0;filter:drop-shadow(0 1px 2px #0008)}
-.sat b{background:#fff;padding:2px 7px;border-radius:4px;box-shadow:0 1px 4px #0006}
+.sat{position:relative;width:0;height:0}
+.sat svg{position:absolute;left:-12px;top:-12px;overflow:visible;fill:#fff;stroke:#0d2b33;stroke-width:1.2;stroke-linejoin:round;filter:drop-shadow(0 1px 2px #0009)}
+.sat b{position:absolute;white-space:nowrap;font-weight:700;font-size:14px;color:#0d2b33;background:#fff;padding:2px 7px;border-radius:4px;box-shadow:0 1px 4px #0006}
 .vx{background:var(--cy);border:2px solid #0d2b33;border-radius:50%}
 </style>
 <claude-header class="top"><h1>Overpass</h1><p>When will a satellite image this place?</p><span id="mini"></span><button class="tog" id="ptog" aria-controls="panel" aria-expanded="true">Hide info</button></claude-header>
