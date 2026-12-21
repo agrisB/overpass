@@ -33,7 +33,7 @@ jobs:
         run: |
           mkdir _site
           cp -r index.html app.js engine.js lib.js proj4.js leaflet.css world.json places.csv plans.csv sw.js manifest.webmanifest fonts icons _site/
-          sed -i "s/__BUILD__/${GITHUB_SHA::7}-${GITHUB_RUN_ID}/" _site/sw.js
+          sed -i "s/__BUILD__/${GITHUB_SHA::7}-${GITHUB_RUN_ID}/" _site/sw.js _site/index.html _site/app.js
 
       - name: Fetch ESA's latest plans
         env:

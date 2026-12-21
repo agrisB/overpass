@@ -1,5 +1,15 @@
 {
 const $ = id => document.getElementById(id), O = window.Overpass, DAY = 864e5, KEY = 'overpass-v1';
+/* The publish workflow stamps the same build id into this file and index.html. If the offline copy ever hands out the
+   page from one version and this code from another, clear the copy and reload once, so styles and code always match. */
+const BUILD = '__BUILD__';
+if (!window.claude && 'caches' in window) {
+  const page = (document.querySelector('meta[name="build"]') || {}).content || '';
+  if (page !== BUILD) {
+    let again = false; try { again = sessionStorage.getItem('overpass-fix') === BUILD + page; sessionStorage.setItem('overpass-fix', BUILD + page); } catch {}
+    if (!again) caches.keys().then(ks => Promise.all(ks.map(k => caches.delete(k)))).catch(() => {}).then(() => location.reload());
+  }
+}
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const GROUPS = [['S1', 'Sentinel\u20111'], ['S2', 'Sentinel\u20112'], ['L8', 'Landsat 8'], ['L9', 'Landsat 9'], ['NI', 'NISAR']];
 const PRE = [['n7', '7 days'], ['n14', '14 days'], ['n30', '30 days'], ['p30', 'Past 30']];
