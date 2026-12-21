@@ -8,7 +8,7 @@ let plan = {}, esa = {}, esaAt = 0, all = [], view = [], land = null, places = n
 
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-const keep = () => ({ ring: S.ring, groups: S.groups, preset: S.preset, from: S.from, to: S.to, utc: S.utc });
+const keep = () => ({ ring: S.ring, src: S.src, groups: S.groups, preset: S.preset, from: S.from, to: S.to, utc: S.utc });
 
 /* ---------- time ---------- */
 const tzo = () => S.utc ? { timeZone: 'UTC' } : {};
@@ -91,7 +91,7 @@ function drawAoi() {
   const R = draft || S.ring, st = { color: '#6fe0d8', weight: 3, fillColor: '#6fe0d8', fillOpacity: .25, interactive: false };
   let shape = null;
   if (R.length > 2) shape = L.polygon(R, st).addTo(aoiL); else if (R.length === 2) shape = L.polyline(R, st).addTo(aoiL);
-  if (R.length > 60) return;
+  if (R.length > 60 || (S.src === 'file' && !draft && R.length > 1)) return;
   R.forEach((p, i) => {
     const m = L.marker(p, { icon: vx(R.length === 1 && !draft ? 22 : 18), draggable: true, title: 'Drag to move' }).addTo(aoiL);
     m.on('drag', e => { R[i] = [e.latlng.lat, e.latlng.lng]; if (shape) shape.setLatLngs(R); });
@@ -107,8 +107,8 @@ function setMode(m) {
 }
 function tools() {
   const d = draft !== null; map.doubleClickZoom[d ? 'disable' : 'enable'](); $('mapbox').classList.toggle('draw', d);
-  $('undo').hidden = !d || !draft.length; $('done').hidden = !d || draft.length < 3; $('hint').hidden = !d;
-  if (d) $('hint').textContent = draft.length < 3 ? `Tap the corners of your area. ${3 - draft.length} more needed.` : 'Add more corners, or finish.';
+  $('undo').hidden = !d || !draft.length; $('done').hidden = !d || draft.length < 3; $('drawbar').hidden = !d;
+  if (d) { const k = 3 - draft.length; $('hint').textContent = !draft.length ? 'Tap the corners of your area.' : k > 0 ? `Tap ${k} more corner${k > 1 ? 's' : ''}.` : 'Add corners, or finish.'; $('toast').hidden = true; }
 }
 function finish() { const r = draft; draft = null; mode = 'shown'; S.full = false; tools(); setArea(r, false); }
 $('mPoint').onclick = () => setMode('point'); $('mArea').onclick = () => setMode('area');
@@ -118,11 +118,12 @@ map.on('click', e => {
   if (draft) { draft.push(p); tools(); drawAoi(); }
   else if (mode === 'point') setArea([[p[0], O.wrap(p[1])]], false);
 });
-function setArea(ring, go = true) {
+function setArea(ring, go = true, src = '') {
+  S.src = src;
   S.ring = ring; S.sel = null; S.track = null; S.shown = 40; if (ring.length === 1) S.full = false;
   mode = ring.length === 1 ? 'point' : 'shown'; draft = null; tools();
   $('mPoint').setAttribute('aria-pressed', ring.length === 1); $('mArea').setAttribute('aria-pressed', ring.length > 1);
-  if (go) ring.length === 1 ? map.setView(ring[0], Math.min(Math.max(map.getZoom(), 5), 7)) : map.fitBounds(L.latLngBounds(ring).pad(.8), { maxZoom: 8 });
+  if (go) ring.length === 1 ? map.setView(ring[0], Math.min(Math.max(map.getZoom(), 5), 7)) : map.fitBounds(L.latLngBounds(ring).pad(.8), { maxZoom: 11 });
   drawAoi(); run(); cities();
 }
 function drawSwath() {
@@ -283,18 +284,94 @@ $('list').onclick = e => {
 };
 
 /* ---------- search and area input ---------- */
-const big = rs => { const ar = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)); return rs.sort((a, b) => ar(b) - ar(a))[0]; };
-const clean = r => { const o = r.map(p => [+p[1], +p[0]]); if (o.length > 3 && o[0][0] === o[o.length - 1][0] && o[0][1] === o[o.length - 1][1]) o.pop(); return o; };
-function parseArea(t) {
-  t = t.trim(); let rings = [], pt = null, m;
-  if (t[0] === '{') { const walk = g => { if (!g) return; if (g.type === 'FeatureCollection') g.features.forEach(walk); else if (g.type === 'Feature') walk(g.geometry); else if (g.type === 'GeometryCollection') g.geometries.forEach(walk); else if (g.type === 'Polygon') rings.push(g.coordinates[0]); else if (g.type === 'MultiPolygon') g.coordinates.forEach(p => rings.push(p[0])); else if (g.type === 'Point') pt = pt || g.coordinates; }; walk(JSON.parse(t)); }
-  else if (t[0] === '<') { const d = new DOMParser().parseFromString(t, 'text/xml'); for (const c of d.getElementsByTagName('coordinates')) { const r = c.textContent.trim().split(/\s+/).map(s => s.split(',').map(Number)); if (r.length > 2) rings.push(r); else pt = pt || r[0]; } }
-  else if ((m = t.match(/^(?:SRID=\d+;)?\s*POINT\s*Z?\s*\(\s*(-?[\d.]+)\s+(-?[\d.]+)/i))) pt = [m[1], m[2]];
+/* ---------- reading areas: GeoJSON, KML/KMZ, WKT and shapefiles ---------- */
+const ext = n => n.split('.').pop().toLowerCase(), stem = n => n.split('/').pop().replace(/\.[^.]*$/, '').toLowerCase(), utf = d => new TextDecoder().decode(d);
+function geoms(t) {                                   // outer rings and points as [x, y] (lon, lat) from GeoJSON, KML or WKT text
+  t = t.trim(); const rings = [], pts = []; let m;
+  if (t[0] === '{') { const walk = g => { if (!g) return; const c = g.coordinates; if (g.type === 'FeatureCollection') g.features.forEach(walk); else if (g.type === 'Feature') walk(g.geometry); else if (g.type === 'GeometryCollection') g.geometries.forEach(walk); else if (g.type === 'Polygon') rings.push(c[0]); else if (g.type === 'MultiPolygon') c.forEach(p => rings.push(p[0])); else if (g.type === 'Point') pts.push(c); else if (g.type === 'MultiPoint') pts.push(...c); }; walk(JSON.parse(t)); }
+  else if (t[0] === '<') { const d = new DOMParser().parseFromString(t, 'text/xml'); for (const c of d.getElementsByTagName('coordinates')) { if (c.closest && c.closest('innerBoundaryIs')) continue; const r = c.textContent.trim().split(/\s+/).map(s => s.split(',').map(Number)); r.length > 2 ? rings.push(r) : pts.push(r[0]); } }
+  else if ((m = t.match(/^(?:SRID=\d+;)?\s*POINT\s*Z?\s*\(\s*(-?[\d.]+)\s+(-?[\d.]+)/i))) pts.push([+m[1], +m[2]]);
   else if (/POLYGON/i.test(t)) for (const x of t.matchAll(/\(\s*((?:-?[\d.]+(?:\s+-?[\d.]+)+\s*,?\s*)+)\)/g)) rings.push(x[1].trim().split(/\s*,\s*/).map(s => s.split(/\s+/).map(Number)));
-  const out = rings.length ? clean(big(rings)) : pt ? [[+pt[1], +pt[0]]] : null;
-  if (!out || out.some(p => !isFinite(p[0]) || !isFinite(p[1]) || Math.abs(p[0]) > 90 || Math.abs(p[1]) > 360)) throw 0;
+  return { rings, pts };
+}
+function readShp(u) {                                 // ESRI shapefile geometry: polygons and points
+  const v = new DataView(u.buffer, u.byteOffset, u.byteLength), rings = [], pts = [], P = [5, 15, 25], Q = [1, 11, 21], M = [8, 18, 28]; let o = 100;
+  if (v.byteLength < 100 || v.getInt32(0) !== 9994) throw { msg: 'The .shp file is not a shapefile.' };
+  while (o + 12 <= v.byteLength) {
+    const len = v.getInt32(o + 4) * 2, c = o + 8; if (c + len > v.byteLength) break; const t = v.getInt32(c, true);
+    if (P.includes(t)) {
+      const np = v.getInt32(c + 36, true), n = v.getInt32(c + 40, true), p0 = c + 44 + 4 * np;
+      for (let k = 0; k < np; k++) { const a = v.getInt32(c + 44 + 4 * k, true), b = k < np - 1 ? v.getInt32(c + 48 + 4 * k, true) : n, r = []; for (let j = a; j < b; j++) r.push([v.getFloat64(p0 + 16 * j, true), v.getFloat64(p0 + 16 * j + 8, true)]); rings.push(r); }
+    }
+    else if (Q.includes(t)) pts.push([v.getFloat64(c + 4, true), v.getFloat64(c + 12, true)]);
+    else if (M.includes(t)) { const n = v.getInt32(c + 36, true); for (let j = 0; j < n; j++) pts.push([v.getFloat64(c + 40 + 16 * j, true), v.getFloat64(c + 48 + 16 * j, true)]); }
+    o = c + len;
+  }
+  return { rings, pts };
+}
+async function unzip(ab) {                            // the files in a .zip or .kmz that can hold geometry
+  const v = new DataView(ab), u = new Uint8Array(ab), out = []; let e = -1;
+  for (let i = u.length - 22; i >= Math.max(0, u.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw { msg: 'The zip file could not be read.' };
+  if (!('DecompressionStream' in window)) throw { msg: 'This browser cannot open zip files. Choose the .shp and .prj files instead.' };
+  let o = v.getUint32(e + 16, true);
+  for (let k = v.getUint16(e + 10, true); k > 0 && v.getUint32(o, true) === 0x02014b50; k--) {
+    const m = v.getUint16(o + 10, true), cs = v.getUint32(o + 20, true), nl = v.getUint16(o + 28, true), lo = v.getUint32(o + 42, true), name = utf(u.subarray(o + 46, o + 46 + nl));
+    o += 46 + nl + v.getUint16(o + 30, true) + v.getUint16(o + 32, true);
+    if (/(^|\/)(__MACOSX|\._)/.test(name) || !['shp', 'prj', 'kml', 'geojson', 'json', 'wkt', 'txt'].includes(ext(name))) continue;
+    const s = lo + 30 + v.getUint16(lo + 26, true) + v.getUint16(lo + 28, true), d = u.subarray(s, s + cs);
+    if (m === 0) out.push({ name, data: d });
+    else if (m === 8) out.push({ name, data: new Uint8Array(await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) });
+  }
   return out;
 }
+let projLib = null;
+const proj = () => projLib || (projLib = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'proj4.js'; s.onload = () => ok(window.proj4); s.onerror = () => { projLib = null; no(); }; document.head.append(s); }));
+const isLL = q => Math.abs(q[0]) <= 360 && Math.abs(q[1]) <= 90;
+function hull(P) {                                    // convex hull of [x, y] points
+  const p = P.map(q => [+q[0], +q[1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]), x = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), L = [], U = [];
+  for (const q of p) { while (L.length > 1 && x(L[L.length - 2], L[L.length - 1], q) <= 0) L.pop(); L.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (U.length > 1 && x(U[U.length - 2], U[U.length - 1], q) <= 0) U.pop(); U.push(q); }
+  return L.slice(0, -1).concat(U.slice(0, -1));
+}
+function pickArea({ rings, pts }) {                   // the one area to compute for: { ring: [[lat, lon]...], note }
+  rings = rings.filter(r => r.length > 2); const all = rings.length ? rings.flat() : pts;
+  if (!all.length) throw { msg: 'No polygon or point was found in it.' };
+  if (!all.every(q => q && isFinite(q[0]) && isFinite(q[1]) && isLL(q))) throw { msg: 'Its coordinates are not longitude and latitude (WGS 84).' };
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; for (const [x, y] of all) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const n = rings.length || pts.length, near = y1 - y0 < 3 && (x1 - x0) * Math.cos((y0 + y1) / 2 * Math.PI / 180) < 3, what = rings.length ? 'polygons' : 'points';
+  if (!rings.length && pts.length === 1) return { ring: [[+pts[0][1], +pts[0][0]]], note: 'a point' };
+  if (rings.length === 1) return { ring: clean(rings[0]), note: '1 polygon' };
+  if (near && all.length > 2) return { ring: clean(hull(all)), note: `${n} ${what}, so the area is the outline around all of them` };
+  if (rings.length) return { ring: clean(big(rings)), note: `${n} polygons too far apart for one outline, so the largest is used` };
+  return { ring: [[+pts[0][1], +pts[0][0]]], note: `${n} points too far apart for one outline, so the first is used` };
+}
+async function loadFiles(list) {
+  const items = [];
+  for (const f of list) { const e = ext(f.name), d = await f.arrayBuffer(); if (e === 'zip' || e === 'kmz') items.push(...await unzip(d)); else items.push({ name: f.name, data: new Uint8Array(d) }); }
+  const shps = items.filter(i => ext(i.name) === 'shp'), prjs = items.filter(i => ext(i.name) === 'prj'), g = { rings: [], pts: [] };
+  if (!shps.length) { const t = items.find(i => ['kml', 'geojson', 'json', 'wkt', 'txt'].includes(ext(i.name))) || items[0]; if (!t) throw { msg: 'No polygon or point was found in it.' }; return pickArea(geoms(utf(t.data))); }
+  for (const s of shps) {
+    const r = readShp(s.data), pr = prjs.find(i => stem(i.name) === stem(s.name)) || (prjs.length === 1 ? prjs[0] : null), wkt = pr ? utf(pr.data).trim() : '';
+    if (wkt && !/^GEOGCS/i.test(wkt)) {
+      let f; try { const P = (await proj())(wkt, 'EPSG:4326'); f = q => P.forward([q[0], q[1]]); f(r.rings[0]?.[0] || r.pts[0] || [0, 0]); } catch { throw { msg: 'The coordinate system in its .prj file could not be read.' }; }
+      r.rings = r.rings.map(x => x.map(f)); r.pts = r.pts.map(f);
+    } else if (!wkt && ![...r.rings.flat(), ...r.pts].every(isLL)) throw { msg: 'The shapefile has no .prj file, so its coordinate system is unknown. Choose the .shp and .prj together, or zip them.' };
+    g.rings.push(...r.rings); g.pts.push(...r.pts);
+  }
+  return pickArea(g);
+}
+let toastT = 0;
+function toast(m, ms = 6000) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); }
+async function useFiles(input, onMap) {
+  const fs = [...input.files], names = fs.map(f => f.name).join(', '); input.value = ''; if (!fs.length) return;
+  if (onMap) $('hint').textContent = 'Reading the file…';
+  try { const r = await loadFiles(fs), m = `Loaded ${names}: ${r.note}.`; setArea(r.ring, true, 'file'); $('amsg').textContent = m; toast(m); }
+  catch (e) { const m = `Could not use ${names}. ${(e && e.msg) || 'No polygon or point was found in it.'}`; $('amsg').textContent = m; if (onMap && draft) $('hint').textContent = m; else toast(m, 9000); }
+}
+const big = rs => { const ar = r => Math.abs(r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)); return rs.sort((a, b) => ar(b) - ar(a))[0]; };
+const clean = r => { const o = r.map(p => [+p[1], +p[0]]); if (o.length > 3 && o[0][0] === o[o.length - 1][0] && o[0][1] === o[o.length - 1][1]) o.pop(); return o; };
+const parseArea = t => pickArea(geoms(t)).ring;
 let hits = [];
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const country = (() => { let d; try { d = new Intl.DisplayNames(['en'], { type: 'region' }); } catch {} return c => { try { return d.of(c); } catch { return c; } }; })();
@@ -309,8 +386,9 @@ const go = i => { const h = hits[i]; if (!h || !h[2]) return; $('hits').hidden =
 $('q').oninput = search; $('q').onfocus = search; $('q').onkeydown = e => { if (e.key === 'Enter') go(0); if (e.key === 'Escape') $('hits').hidden = true; if (e.key === 'ArrowDown') { const b = $('hits').querySelector('button'); b && b.focus(); } };
 $('hits').onclick = e => { const b = e.target.closest('[data-i]'); if (b) go(+b.dataset.i); };
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.find')) $('hits').hidden = true; });
-L.DomEvent.disableClickPropagation(document.querySelector('.find')); L.DomEvent.disableClickPropagation(document.querySelector('.tools'));
-$('farea').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { const r = parseArea(await f.text()); setArea(r); $('amsg').textContent = `Loaded ${f.name}.`; } catch { $('amsg').textContent = 'No polygon or point in longitude/latitude was found in that file.'; } e.target.value = ''; };
+L.DomEvent.disableClickPropagation(document.querySelector('.find')); L.DomEvent.disableClickPropagation(document.querySelector('.tools')); for (const id of ['drawbar', 'toast']) L.DomEvent.disableClickPropagation($(id));
+$('farea').onchange = e => useFiles(e.target, false);
+$('farea2').onchange = e => useFiles(e.target, true);
 
 /* ---------- ESA plans ---------- */
 function parsePlan(text, file) {
@@ -400,7 +478,7 @@ function boot(h) {
   const s = h && h.ring ? h : load(KEY);
   if (s && Array.isArray(s.ring) && s.ring.length) { Object.assign(S, s); S.groups = { S1: 1, S2: 1, L8: 1, L9: 1, NI: 1, ...s.groups }; }
   plan = load(KEY + '-plan') || {}; for (const i in plan) if (!plan[i].cov) delete plan[i]; planNote();
-  if (S.ring.length > 1) map.fitBounds(L.latLngBounds(S.ring).pad(.8), { maxZoom: 8 }); else map.setView(S.ring[0], 5);
+  if (S.ring.length > 1) map.fitBounds(L.latLngBounds(S.ring).pad(.8), { maxZoom: 11 }); else map.setView(S.ring[0], 5);
   mode = S.ring.length === 1 ? 'point' : 'shown'; $('mPoint').setAttribute('aria-pressed', S.ring.length === 1); $('mArea').setAttribute('aria-pressed', S.ring.length > 1);
   drawAoi(); run();
   fetch(WEB ? 'plans.csv?t=' + Math.floor(Date.now() / 6e4) : 'plans.csv', { cache: 'no-cache' }).then(r => r.ok ? r.text() : '').then(t => { esa = readEsa(t); for (const i in esa) if (!esa[i].cov.length) delete esa[i]; planNote(); S.sel = null; run(); fresh(); }).catch(() => {});
@@ -410,7 +488,7 @@ function boot(h) {
     land = []; const add = p => { const b = [999, 999, -999, -999]; for (const [x, y] of p[0]) { if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y; } land.push({ b, r: p }); };
     for (const x of g.features || [g]) { const q = x.geometry || x; if (q.type === 'Polygon') add(q.coordinates); else if (q.type === 'MultiPolygon') q.coordinates.forEach(add); else if (q.geometries) q.geometries.forEach(z => z.type === 'Polygon' ? add(z.coordinates) : z.coordinates.forEach(add)); }
     base.redraw(); run();
-  }).catch(() => { $('hint').hidden = false; $('hint').textContent = 'The map outline did not load. Passes still work.'; });
+  }).catch(() => toast('The map outline did not load. Passes still work.', 9000));
   fetch('places.csv').then(r => r.text()).then(t => { places = t.trim().split('\n').slice(1).map(l => { const p = l.split(';'); return [p[0], p[1], +p[2], +p[3], +p[4]]; }); cities(); hero(); }).catch(() => {});
 }
 setInterval(() => { if (document.visibilityState === 'visible') { hero(); fresh(); } }, 3e4);

@@ -48,7 +48,10 @@ main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1
 .seg button,.act{border:0;background:var(--bg);min-height:44px;padding:0 15px;font-weight:600}
 .seg button[aria-pressed=true]{background:var(--cy);color:#0d2b33}
 .act{border-radius:6px;box-shadow:0 2px 10px #0006}.act.go{background:var(--cy);color:#0d2b33}.act:disabled{opacity:.55}
-#hint{background:#0d2b33e6;color:#fff;border-radius:6px;padding:8px 12px;font-size:15px;position:absolute;z-index:1100;top:10px;left:10px;max-width:calc(100% - 20px);min-height:46px;display:flex;align-items:center}
+#drawbar{position:absolute;z-index:1100;top:10px;left:10px;right:10px;max-width:520px;display:flex;align-items:center;gap:10px;background:#0d2b33eb;color:#fff;border-radius:6px;padding:5px 5px 5px 12px;font-size:15px;box-shadow:0 2px 10px #0006}
+#hint{flex:1}
+.up{position:relative;overflow:hidden;flex:none;display:flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid #6fe0d8;border-radius:6px;color:#6fe0d8;font-weight:600;cursor:pointer}.up input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:40px}.up:focus-within{outline:3px solid var(--cy);outline-offset:1px}
+#toast{position:absolute;z-index:1100;top:64px;left:10px;max-width:calc(100% - 20px);background:#0d2b33eb;color:#fff;border-radius:6px;padding:10px 12px;font-size:15px;box-shadow:0 2px 10px #0006}
 .draw .find{display:none}
 .leaflet-control-attribution{background:#0d2b33b0!important;color:#bcd3d6!important;font-size:11px}.leaflet-control-attribution a{color:#fff!important}
 .leaflet-bar a{width:40px!important;height:40px!important;line-height:40px!important;background:var(--bg);color:var(--ink);border-color:var(--line)}
@@ -65,7 +68,8 @@ main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1
 <section id="mapbox" aria-label="Map">
   <div id="map"></div>
   <div class="find"><input id="q" type="search" autocomplete="off" placeholder="Search a town, or 56.95, 24.11" aria-label="Search a place or paste coordinates, WKT or GeoJSON"><ul id="hits" hidden></ul></div>
-  <div id="hint" role="status" hidden></div>
+  <div id="drawbar" hidden><span id="hint" role="status"></span><label class="up">Upload a file<input id="farea2" type="file" multiple aria-label="Upload an area file: GeoJSON, KML, KMZ, WKT or shapefile"></label></div>
+  <div id="toast" role="status" hidden></div>
   <div class="tools">
     <div class="seg" id="modes"><button id="mPoint" aria-pressed="true">Point</button><button id="mArea" aria-pressed="false">Area</button></div>
     <button class="act" id="undo" hidden>Undo</button><button class="act go" id="done" hidden>Finish</button></div>
@@ -109,6 +113,7 @@ h2{font-size:18px;line-height:1.2;margin:0;font-weight:700}
 </style>
 <div class="tl" id="tl"></div>
 <style>
+#info{margin-top:10px;border-bottom:1px solid var(--line)}
 .lh{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:14px 18px 8px}.lh h2{flex:1 1 90px}
 .day{margin:0;padding:12px 18px 5px;font-size:15px;font-weight:700;background:var(--soft)}
 .ps{border-bottom:1px solid var(--line)}.ps>button{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:2px 10px;width:100%;text-align:left;border:0;background:none;padding:10px 18px;align-items:baseline}
@@ -122,8 +127,7 @@ h2{font-size:18px;line-height:1.2;margin:0;font-weight:700}
 details{border-top:1px solid var(--line);padding:0 18px}summary{min-height:50px;display:flex;align-items:center;font-weight:700;cursor:pointer}summary::before{content:"+";width:20px;font-size:20px;font-weight:500}details[open] summary::before{content:"–"}details p,details li{font-size:15px;max-width:66ch;margin:0 0 10px}details ul{padding-left:20px;margin:0 0 12px}
 .file{position:relative;overflow:hidden}.file input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:40px}.file:focus-within{outline:3px solid var(--cy)}
 </style>
-<div class="lh"><h2 id="count">Passes</h2><div class="row" id="filters"></div><button class="chip" id="copy">Copy table</button><button class="chip" id="csv" hidden>CSV</button><button class="chip" id="ics" hidden>Calendar</button></div>
-<div id="list"></div>
+<div id="info">
 <details id="dplan"><summary>ESA’s acquisition plans</summary>
 <p>A Sentinel-1 pass only becomes an image if ESA has scheduled the radar. This page holds ESA’s published plans for Sentinel-1 and Sentinel-2, about two to three weeks ahead and 40 days back, so passes in that time are marked as planned or not planned.</p><p id="auto"></p>
 <p class="row"><button class="lnk" id="fnow" hidden>Update plans on GitHub</button></p><p id="fother" hidden></p>
@@ -131,7 +135,7 @@ details{border-top:1px solid var(--line);padding:0 18px}summary{min-height:50px;
 <p>Plans can change at short notice. To use a newer file, download it from ESA and load it here. It stays in your browser.</p>
 <p class="row"><a class="lnk" href="https://sentinels.copernicus.eu/copernicus/sentinel-1/acquisition-plans" target="_blank" rel="noopener">Sentinel-1 plans</a><a class="lnk" href="https://sentinels.copernicus.eu/copernicus/sentinel-2/acquisition-plans" target="_blank" rel="noopener">Sentinel-2 plans</a></p>
 <p class="row"><span class="lnk file">Load plan files<input id="fplan" type="file" multiple aria-label="Load ESA plan KML files"></span><button class="chip" id="clrplan" hidden>Remove plans</button></p><p id="plans" role="status"></p></details>
-<details><summary>Load an area from a file</summary><p>GeoJSON, KML or WKT. If the file holds several polygons, the largest is used. You can also paste WKT or GeoJSON into the search box.</p><p><span class="lnk file">Choose file<input id="farea" type="file" aria-label="Load area file"></span></p><p id="amsg" role="status"></p></details>
+<details><summary>Load an area from a file</summary><p>GeoJSON, KML, KMZ, WKT, or a shapefile: a .zip of its files, or the .shp and .prj chosen together. A shapefile can be in any coordinate system if its .prj is included. Polygons close together become one outline around them all; if they are far apart, the largest is used.</p><p>You can also do this from Area on the map, or paste WKT or GeoJSON into the search box.</p><p><span class="lnk file">Choose files<input id="farea" type="file" multiple aria-label="Load an area file"></span></p><p id="amsg" role="status"></p></details>
 <details><summary>How it works, and how sure it is</summary>
 <ul><li><b>Times.</b> These satellites fly exact repeat tracks: 12 days for Sentinel-1 and NISAR, 10 for Sentinel-2, 16 for Landsat. The track was fitted to archive scenes from late 2026. In a check of 25 scenes from 2014 to 2026, every computed pass fell inside the scene’s recorded time or within 10 seconds of it.</li>
 <li><b>On the map</b> the white strip is the area a pass images, and the dashed line is its ground track: the path directly beneath the satellite. Sentinel-2 and Landsat look straight down, so the line runs down the middle of the strip. Sentinel-1 and NISAR radars look sideways, so their strip lies several hundred kilometres to one side: Sentinel-1 looks right of its flight path, NISAR left.</li>
@@ -143,6 +147,10 @@ details{border-top:1px solid var(--line);padding:0 18px}summary{min-height:50px;
 <li><b>Looking back.</b> Covered from October 2014 for Sentinel-1, July 2015 for Sentinel-2, April 2013 for Landsat 8, February 2022 for Landsat 9 and November 2025 for NISAR. Orbit moves and retired satellites are taken into account. Use the archive link on a past pass to see the actual images.</li>
 <li><b>Changes ahead.</b> Sentinel-2A is announced to operate until 31 December 2027. A new orbit manoeuvre would need this page to be updated.</li></ul>
 <p id="src" hidden></p><p>Plans: ESA / Copernicus. Map data: Natural Earth. Places: GeoNames (CC BY 4.0). Nothing you draw leaves your browser.</p></details>
+</div>
+<div class="lh"><h2 id="count">Passes</h2><div class="row" id="filters"></div><button class="chip" id="copy">Copy table</button><button class="chip" id="csv" hidden>CSV</button><button class="chip" id="ics" hidden>Calendar</button></div>
+<div id="list"></div>
+
 </section></main>
 <script>if("serviceWorker" in navigator&&!window.claude)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
 <script src="lib.js"></script><script src="engine.js"></script><script src="app.js"></script>

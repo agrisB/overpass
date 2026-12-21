@@ -39,6 +39,7 @@ To try it locally, run `python3 -m http.server` in the repository folder and ope
 - Acquisition plans: ESA / Copernicus, from https://sentinels.copernicus.eu
 - Coastlines, lakes, rivers and borders: Natural Earth (public domain)
 - Place names: GeoNames (CC BY 4.0), via the all-the-cities package
+- proj4js 2.23.0 (MIT), for shapefiles in other coordinate systems
 - Leaflet 1.9.4 (BSD-2-Clause, © Vladimir Agafonkin), geojson-vt 3.2.1 (ISC, © Mapbox) and topojson-client 3 (ISC, © Michael Bostock), bundled in `lib.js`
 - Archivo font (SIL Open Font License, see `fonts/OFL.txt`)
 
