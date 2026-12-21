@@ -14,14 +14,14 @@ The satellites fly exact repeat ground tracks: 12 days for Sentinel-1 and NISAR,
 
 Browsers can't read ESA's plan files directly, so a GitHub Actions workflow does it.
 
-- In the app: open "ESA's acquisition plans" and press "Update plans on GitHub". If you tick "Ask me on this device", the app asks you when the plans are over 2 days old.
+- In the app: open "ESA's acquisition plans" and press "Update plans on GitHub". If you tick "Ask me on this device", the app asks you when the plans are over 8 days old, which means the weekly update did not run.
 - On GitHub: Actions, then "Update plans and publish", then "Run workflow".
 
-The workflow takes about 3 minutes. It downloads about 100 MB from sentinels.copernicus.eu, rebuilds `plans.csv` and publishes the site. If ESA's files can't be read, the run fails and the site keeps its last good plans. GitHub emails you about failed runs.
+The plans update automatically every Monday, and whenever someone runs the workflow. A run takes about 3 minutes. It downloads about 100 MB from sentinels.copernicus.eu, rebuilds `plans.csv` and publishes the site. If ESA's files can't be read, the run fails and the site keeps its last good plans. GitHub emails you about failed runs.
 
 The workflow also checks that each Sentinel satellite still starts its acquisitions where `engine.js` predicts. If one has been moved to a new orbit, the run shows an "Orbit changed?" warning, and the model in `engine.js` needs refitting for it.
 
-For an automatic daily update, uncomment the `schedule` lines in `.github/workflows/update-plans.yml`.
+The weekly schedule is the `cron` line in `.github/workflows/update-plans.yml`. GitHub pauses scheduled runs in a public repository after 60 days without any commits, and emails a warning first. Re-enable it on the Actions tab; the button keeps working either way.
 
 ## Setup
 

@@ -122,7 +122,7 @@ details{border-top:1px solid var(--line);padding:0 18px}summary{min-height:50px;
 <details id="dplan"><summary>ESA’s acquisition plans</summary>
 <p>A Sentinel-1 pass only becomes an image if ESA has scheduled the radar. This page holds ESA’s published plans for Sentinel-1 and Sentinel-2, about two to three weeks ahead and 40 days back, so passes in that time are marked as planned or not planned.</p><p id="auto"></p>
 <p class="row"><button class="lnk" id="fnow" hidden>Download latest plans</button></p><p id="fother" hidden>The owner of this page can refresh the plans.</p>
-<label class="tick" id="tremind" hidden><input type="checkbox" id="remind"> Ask me on this device when the plans are over 2 days old. Updating them needs write access to the GitHub repository.</label>
+<label class="tick" id="tremind" hidden><input type="checkbox" id="remind"> Ask me on this device when the plans are over 8 days old, which means the weekly update did not run. Updating needs write access to the GitHub repository.</label>
 <p>Plans can change at short notice. To use a newer file, download it from ESA and load it here. It stays in your browser.</p>
 <p class="row"><a class="lnk" href="https://sentinels.copernicus.eu/copernicus/sentinel-1/acquisition-plans" target="_blank" rel="noopener">Sentinel-1 plans</a><a class="lnk" href="https://sentinels.copernicus.eu/copernicus/sentinel-2/acquisition-plans" target="_blank" rel="noopener">Sentinel-2 plans</a></p>
 <p class="row"><span class="lnk file">Load plan files<input id="fplan" type="file" multiple aria-label="Load ESA plan KML files"></span><button class="chip" id="clrplan" hidden>Remove plans</button></p><p id="plans" role="status"></p></details>

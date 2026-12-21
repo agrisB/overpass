@@ -325,7 +325,7 @@ $('clrplan').onclick = () => { plan = {}; save(KEY + '-plan', plan); planNote();
 const WEB = !window.claude;
 const REPO = (() => { const h = location.hostname, p = location.pathname.split('/')[1]; return h.endsWith('.github.io') ? `${h.split('.')[0]}/${p || h}` : 'agrisB/overpass'; })();
 const FLOW = `https://github.com/${REPO}/actions/workflows/update-plans.yml`;
-const TASK = 'trig_01DcoaJi2kEXLmiBNDoDoZYX', CCR = 'Claude Code Remote', OLD = 2 * DAY, LATE = 15 * 6e4;
+const TASK = 'trig_01DcoaJi2kEXLmiBNDoDoZYX', CCR = 'Claude Code Remote', OLD = (WEB ? 8 : 2) * DAY, LATE = 15 * 6e4;
 const ask = { at: 0, hush: 0, seen: 0, ...load(KEY + '-ask') }; let owner = false, note = '', busy = false;
 const put = o => { Object.assign(ask, o); save(KEY + '-ask', ask); };
 function fresh() {

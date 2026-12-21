@@ -1,5 +1,5 @@
 # Fetches ESA's latest Sentinel-1 and Sentinel-2 acquisition plans and publishes the app to GitHub Pages.
-# Runs when code is pushed to main, and when someone presses "Run workflow" on the Actions tab
+# Runs every Monday, when code is pushed to main, and when someone presses "Run workflow" on the Actions tab
 # (the app's "Update on GitHub" button opens that page).
 name: Update plans and publish
 
@@ -7,9 +7,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # Uncomment for an automatic daily update (04:23 UTC):
-  # schedule:
-  #   - cron: '23 4 * * *'
+  schedule:
+    - cron: '23 4 * * 1'   # Mondays 04:23 UTC (06:23 in Riga in winter)
 
 permissions:
   contents: read
