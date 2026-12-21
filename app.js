@@ -493,16 +493,17 @@ async function fetchArch(m, bb, a, b) {
       }
       url = https(((j.links || []).find(l => l.rel === 'next') || {}).href);
     }
-    return [...out.values()];
+    return Object.assign([...out.values()], { cut: !!url });      // cut: more scenes than were paged through
   }
   const pt = S.ring.length === 1, w = pt ? `POINT(${bb[0] + 5e-4} ${bb[1] + 5e-4})` : `POLYGON((${bb[0]} ${bb[1]},${bb[2]} ${bb[1]},${bb[2]} ${bb[3]},${bb[0]} ${bb[3]},${bb[0]} ${bb[1]}))`;
   const q = m === 'S1' ? 'platform=SENTINEL-1&processingLevel=GRD_HD,GRD_MD,GRD_HS' : 'dataset=NISAR&processingLevel=GCOV,RSLC';
   const j = await (await fetch(`${ASF}?${q}&intersectsWith=${encodeURIComponent(w)}&start=${iso(a)}&end=${iso(b)}&output=jsonlite&maxResults=5000`)).json();
   if (!Array.isArray(j.results)) throw 0;
   const seen = new Set(), br = x => (Array.isArray(x.browse) ? x.browse : []).map(https).filter(Boolean);
-  return j.results.map(x => ({ sat: m === 'N' ? 'NI' : SAT[String(x.dataset || x.platform).toLowerCase()], t0: Date.parse(x.startTime), t1: Date.parse(x.stopTime), id: String(x.granuleName || ''),
+  const r = j.results.map(x => ({ sat: m === 'N' ? 'NI' : SAT[String(x.dataset || x.platform).toLowerCase()], t0: Date.parse(x.startTime), t1: Date.parse(x.stopTime), id: String(x.granuleName || ''),
     mode: String(x.beamMode || ''), pol: String(x.polarization || ''), thumb: m === 'N' ? br(x).find(u => /thumbnail/.test(u)) || br(x)[0] : br(x)[0] }))
     .filter(s => s.sat && isFinite(s.t0) && !seen.has(s.sat + s.t0) && seen.add(s.sat + s.t0));
+  return Object.assign(r, { cut: j.results.length >= 5000 });
 }
 async function getWeather(la, lo, a, b) {
   const key = `${la.toFixed(2)},${lo.toFixed(2)}`, now = Date.now(), f0 = now - 92 * DAY, f1 = now + 16 * DAY, base = `latitude=${la.toFixed(3)}&longitude=${O.wrap(lo).toFixed(3)}&hourly=cloud_cover,precipitation,temperature_2m&timezone=GMT`, jobs = [];
@@ -518,7 +519,7 @@ async function getWeather(la, lo, a, b) {
 function wxAt(t) {                                    // cloud and temperature at the pass, precipitation over the three hours before it
   const H = 36e5, h0 = Math.floor(t / H) * H, f = (t - h0) / H, a = WX.hours.get(h0), b = WX.hours.get(h0 + H); if (!a || !b) return null;
   const mix = i => typeof a[i] === 'number' && typeof b[i] === 'number' ? a[i] + (b[i] - a[i]) * f : null;
-  const e = Math.round((t + H / 2) / H) * H; let pr = 0;
+  const e = Math.round(t / H) * H; let pr = 0;                    // the three hours ending at the full hour nearest the pass
   for (let k = 0; k < 3; k++) { const v = WX.hours.get(e - k * H); if (!v || typeof v[1] !== 'number') { pr = null; break; } pr += v[1]; }
   return { cloud: mix(0), pr, temp: mix(2) };
 }
@@ -549,6 +550,7 @@ function archNote(p) {
 }
 function archNote0(p) {
   if (ARC.state[p.mis] === 'error') return 'The archive could not be checked just now.';
+  if (ARC.state[p.mis] === 'cut' && !(p.arch && p.arch.length)) return 'The archive check stopped early: this area and period have more scenes than it reads at once. Choose a shorter period to check every pass.';
   if (p.mis === 'L' && ARC.state.L === 'ok' && !(p.arch && p.arch.length) && p.sun !== null && p.sun < 15) return 'Not checked in the archive: USGS makes no Level-2 product when the sun is below about 15°, and only Level-2 can be searched from here.';
   return '';
 }
@@ -584,7 +586,7 @@ function live() {
     ARC.key = key; ARC.res = {}; ARC.state = {};
     for (const m of ['S2', 'L', 'S1', 'N']) {
       if (!all.some(p => p.mis === m && p.t < now)) continue; ARC.state[m] = 'loading';
-      fetchArch(m, bb, Math.max(a, now - 400 * DAY), Math.min(b, now)).then(r => { if (ARC.key !== key) return; ARC.res[m] = r; ARC.state[m] = 'ok'; render(); })
+      fetchArch(m, bb, a, Math.min(b, now)).then(r => { if (ARC.key !== key) return; ARC.res[m] = r; ARC.state[m] = r.cut ? 'cut' : 'ok'; render(); })
         .catch(() => { if (ARC.key !== key) return; ARC.state[m] = 'error'; render(); });
     }
     render();
