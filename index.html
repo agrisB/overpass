@@ -79,6 +79,7 @@ main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1
 .hero{background:var(--sea);color:#fff;padding:16px 18px 18px;border-top:1px solid #24474f}
 .hero p{margin:0;color:#bcd3d6;font-size:15px}.hero .big{font-size:clamp(27px,7.4vw,38px);line-height:1.08;font-weight:750;letter-spacing:-.015em;color:#fff;margin:5px 0 7px;font-stretch:88%}
 .hero strong{color:var(--cy);font-weight:650}
+#shr{margin:12px 0 0}#share{min-height:44px;padding:0 14px;border:1px solid #3f6872;border-radius:6px;background:none;color:#fff;font-weight:600;font-size:15px}#share:hover{background:#163b45}
 .tick{display:flex;gap:10px;align-items:flex-start;font-size:15px;margin:0 0 12px;max-width:66ch;cursor:pointer}.tick input{width:22px;height:22px;margin:1px 0 0;flex:none;accent-color:var(--red)}
 #fresh{padding:13px 18px 14px;background:var(--soft);border-bottom:1px solid var(--line);display:grid;gap:10px}#fresh p{margin:0;font-size:15px}#fresh .act{box-shadow:none}
 .ctl{padding:14px 18px 6px;display:grid;gap:12px}
@@ -92,7 +93,7 @@ main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1
 .msg{font-size:15px;margin:0;color:var(--red)}
 h2{font-size:18px;line-height:1.2;margin:0;font-weight:700}
 </style>
-<div class="hero" aria-live="polite"><p id="where">Finding passes…</p><div class="big" id="next">&nbsp;</div><p id="until">&nbsp;</p></div>
+<div class="hero" aria-live="polite"><p id="where">Finding passes…</p><div class="big" id="next">&nbsp;</div><p id="until">&nbsp;</p><p id="shr" hidden><button id="share">Share this view</button></p></div>
 <div id="fresh" role="status" hidden><p id="ftxt"></p><div class="row"><button class="act go" id="fgo">Download latest</button><button class="lnk" id="fno">Not now</button></div></div>
 <div class="ctl">
   <div class="row" id="presets"></div>
@@ -119,6 +120,8 @@ h2{font-size:18px;line-height:1.2;margin:0;font-weight:700}
 .ps{border-bottom:1px solid var(--line)}.ps>button{display:grid;grid-template-columns:62px minmax(0,1fr) auto;gap:2px 10px;width:100%;text-align:left;border:0;background:none;padding:10px 18px;align-items:baseline}
 .ps>button:hover{background:var(--soft)}.ps time{font-size:20px;font-weight:700;font-stretch:90%}.ps .n{font-weight:650;display:flex;align-items:center;gap:7px}.ps .n i{width:11px;height:11px;border-radius:50%;background:var(--c);flex:none}.ps .n i.maybe{background:none;box-shadow:inset 0 0 0 3px var(--c)}.ps .n i.no{opacity:.3}
 .ps .s{font-size:14px;font-weight:600}.ps .s.maybe,.ps .s.no{color:var(--mut);font-weight:500}.ps .m{grid-column:2/4;font-size:14px;color:var(--mut)}
+.ps .w{grid-column:2/4;font-size:14px;color:var(--mut)}
+.box .arc{font-size:14px;color:var(--mut);overflow-wrap:anywhere}.ql{display:block;max-width:100%;max-height:280px;border-radius:4px;margin:0 0 12px;background:var(--soft)}
 .ps.on{background:var(--soft)}.box{padding:0 18px 14px 90px;font-size:15px}
 @media(max-width:480px){.box{padding-left:18px}}
 .box dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 14px;margin:2px 0 12px}.box dt{color:var(--mut)}.box dd{margin:0}
@@ -136,9 +139,10 @@ details{border-top:1px solid var(--line);padding:0 18px}summary{min-height:50px;
 <li><b>Planned</b> and <b>not planned</b> come from ESA’s published schedule for Sentinel-1 and Sentinel-2.</li>
 <li><b>Depends on plan</b> is for dates that schedule does not reach. Sentinel-1 is then shown in its standard land mode (IW, 250 km wide), but ESA does not switch the radar on for every pass. Sentinel-2A outside Europe is also selective.</li>
 <li><b>Unlikely</b> means open sea for the land missions, or darkness for the optical ones.</li>
-<li><b>Looking back.</b> Covered from October 2014 for Sentinel-1, July 2015 for Sentinel-2, April 2013 for Landsat 8, February 2022 for Landsat 9 and November 2025 for NISAR. Orbit moves and retired satellites are taken into account. Use the archive link on a past pass to see the actual images.</li>
+<li><b>Looking back.</b> Covered from October 2014 for Sentinel-1, July 2015 for Sentinel-2, April 2013 for Landsat 8, February 2022 for Landsat 9 and November 2025 for NISAR. Orbit moves and retired satellites are taken into account. In the version on GitHub, past passes are also looked up in the archives: Earth Search (Element 84) for Sentinel-2 and Landsat, ASF for Sentinel-1 and NISAR. New scenes can take a few days to appear, Landsat up to three weeks. Landsat passes with the sun below about 15° can’t be checked, because USGS makes no Level-2 product then.</li>
+<li><b>Weather</b> (on GitHub) comes from Open-Meteo: forecasts up to 16 days ahead and model data for past dates, for the point or the area’s centre. Rain or snow is the total for the three hours before the pass. Beyond about a week, forecasts are rough.</li>
 <li><b>Changes ahead.</b> Sentinel-2A is announced to operate until 31 December 2027. A new orbit manoeuvre would need this page to be updated.</li></ul>
-<p id="src" hidden></p><p>Plans: ESA / Copernicus. Map data: Natural Earth. Places: GeoNames (CC BY 4.0). Nothing you draw leaves your browser.</p>
+<p id="src" hidden></p><p>Plans: ESA / Copernicus. Map data: Natural Earth. Places: GeoNames (CC BY 4.0). Archives: Earth Search by Element 84 and the ASF DAAC. Weather: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0). <span id="priv">Nothing you draw leaves your browser.</span></p>
 <p>Code © 2026 Agris Brauns, <a href="https://github.com/agrisB/overpass/blob/main/LICENSE" target="_blank" rel="noopener">MIT licence</a>. Uses Leaflet, geojson-vt, topojson-client, proj4js and the Archivo font: see their <a href="https://github.com/agrisB/overpass/blob/main/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener">licences</a>.</p></details>
 <details id="dplan"><summary>ESA’s acquisition plans</summary>
 <p>A Sentinel-1 pass only becomes an image if ESA has scheduled the radar. This page holds ESA’s published plans for Sentinel-1 and Sentinel-2, about two to three weeks ahead and 40 days back, so passes in that time are marked as planned or not planned.</p><p id="auto"></p>

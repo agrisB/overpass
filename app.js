@@ -34,7 +34,7 @@ function period() {
 /* ---------- status ---------- */
 const inEurope = ([a, b]) => a > 34 && a < 72 && b > -25 && b < 45;
 function status(p) {
-  const past = p.t < Date.now();
+  const past = p.t < Date.now(), ar = archStatus(p); if (ar) return ar;
   if (p.known && p.mode === 'SM') return ['maybe', 'Strip mode', 'Planned in Stripmap, a narrow 80 km strip inside the swath shown here. It may not reach this place.'];
   if (p.known === true) return ['yes', past ? 'Was planned' : 'Planned', `In ESA’s plan${p.mis === 'S1' ? `: ${{ IW: 'IW, the standard land mode', EW: 'EW, the wide, coarser mode used for sea ice and open water' }[p.mode] || p.mode}, polarisation ${{ DV: 'VV+VH', DH: 'HH+HV', SV: 'VV', SH: 'HH' }[p.pol] || p.pol || 'not given'}` : ''}.`];
   if (p.known === false) return ['no', 'Not planned', 'ESA’s published plan does not include this pass.'];
@@ -169,7 +169,7 @@ function run() {
   $('dmsg').textContent = bad; $('dmsg').hidden = !bad;
   const pts = O.sample(S.ring); sea = isSea(pts); mid = pts[0];
   all = bad ? [] : O.passes(pts, a, b, Object.keys(O.SATS), [plan, esa]);
-  save(KEY, keep()); render();
+  save(KEY, keep()); render(); toHash(); live();
 }
 function filtered() {
   return all.filter(p => S.groups[p.group] && (!S.track || (S.track.mis === p.mis && S.track.n === p.track)) && (!S.full || p.share > .995) && (!S.sure || p.st[0] === 'yes'));
@@ -187,10 +187,15 @@ function nearest() {
 const coord = ([a, b]) => `${Math.abs(a).toFixed(2)}° ${a < 0 ? 'S' : 'N'}, ${Math.abs(b).toFixed(2)}° ${O.wrap(b) < 0 ? 'W' : 'E'}`;
 function ago(ms) { const m = Math.round(Math.abs(ms) / 6e4), d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60); return d ? `${d} d ${h} h` : h ? `${h} h ${m % 60} min` : `${m} min`; }
 
+function heroWx(p) {                                  // one weather phrase for the next pass
+  const w = p.wx; if (!w) return '';
+  if (!O.MIS[p.mis].sar) return w.cloud == null ? '' : ` Cloud forecast ${Math.round(w.cloud)}%.`;
+  return w.temp == null ? '' : ` Forecast ${neg(String(Math.round(w.temp)))} °C, ${w.pr == null || w.pr < 0.05 ? 'dry' : w.pr.toFixed(1) + ' mm of rain or snow'}.`;
+}
 function hero() {
   const now = Date.now(), up = view.find(p => p.t > now && p.st[0] !== 'no'), n = nearest(), area = S.ring.length > 1;
   $('where').textContent = `${area ? 'Your area' : n || 'Your point'}${area && n ? `, ${n.includes('km') ? '' : 'at '}${n}` : ''} · ${coord(mid)}`;
-  if (up) { $('next').textContent = `${dayName(up.t)}, ${hm(up.t)}`; $('until').innerHTML = `${range[0] > now ? 'First' : 'Next'}: <strong>${esc(up.sat)}</strong> in ${ago(up.t - now)}. ${esc(up.st[1])}.`; }
+  if (up) { $('next').textContent = `${dayName(up.t)}, ${hm(up.t)}`; $('until').innerHTML = `${range[0] > now ? 'First' : 'Next'}: <strong>${esc(up.sat)}</strong> in ${ago(up.t - now)}. ${esc(up.st[1])}.${heroWx(up)}`; }
   else if (view.length) { const p = view[view.length - 1]; $('next').textContent = `${view.length} ${view.length === 1 ? 'pass' : 'passes'}`; $('until').innerHTML = `${p.t < now ? 'Latest' : 'Last'}: <strong>${esc(p.sat)}</strong>, ${dayName(p.t)}, ${hm(p.t)}.`; }
   else { $('next').textContent = 'No passes'; $('until').textContent = 'Try a longer period or more satellites.'; }
 }
@@ -209,6 +214,7 @@ function links(p) {
   const c = mid, la = c[0].toFixed(3), lo = O.wrap(c[1]).toFixed(3), d = iso(p.t).slice(0, 10), A = (h, t) => `<a class="lnk" target="_blank" rel="noopener" href="${esc(h)}">${t}</a>`;
   if (p.t < Date.now()) {
     if (p.mis === 'S2') return A(`https://browser.dataspace.copernicus.eu/?zoom=9&lat=${la}&lng=${lo}&datasetId=S2_L2A_CDAS&fromTime=${d}T00%3A00%3A00.000Z&toTime=${d}T23%3A59%3A59.999Z&layerId=1_TRUE_COLOR&cloudCoverage=100`, 'See it in Copernicus Browser');
+    if (p.mis === 'L' && p.arch && p.arch.length) return A(`https://radiantearth.github.io/stac-browser/#/external/earth-search.aws.element84.com/v1/collections/landsat-c2-l2/items/${encodeURIComponent(p.arch[0].id)}`, 'Scene record');
     if (p.mis === 'L') return A(`https://landsatlook.usgs.gov/stac-server/collections/landsat-c2l1/items?bbox=${(la - .02).toFixed(3)},x&limit=10`.replace(/bbox=.*?&/, `bbox=${(lo - .02).toFixed(3)},${(la - .02).toFixed(3)},${(+lo + .02).toFixed(3)},${(+la + .02).toFixed(3)}&`) + `&datetime=${d}T00:00:00Z/${d}T23:59:59Z`, 'USGS scene record (JSON)');
     return A(`https://search.asf.alaska.edu/#/?searchType=Geographic%20Search&dataset=${p.mis === 'N' ? 'NISAR' : 'SENTINEL-1'}&polygon=POINT(${lo}%20${la})&start=${d}T00:00:00Z&end=${d}T23:59:59Z&resultsLoaded=true&zoom=6&center=${lo},${la}`, 'Find it in ASF Vertex');
   }
@@ -231,14 +237,15 @@ function box(p) {
   if (S.ring.length > 1) rows.push(['Area covered', p.share > .995 ? 'All of it' : `About ${Math.max(1, Math.round(p.share * 100))}%`]);
   if (p.sun !== null) rows.push(['Sun height', `${p.sun.toFixed(0)}°`]);
   if (rep.length) rows.push(['Same track again', rep.join(', ')]);
-  return `<div class="box"><dl>${rows.map(r => `<dt>${r[0]}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl><p>${esc(p.st[2])}${p.edge < 5 && S.ring.length === 1 ? ' Your point is within 5 km of the swath edge, so it may just miss the image.' : ''}</p><div class="row">${links(p)}<button class="lnk" data-track="1">Only this ${p.mis === 'L' ? 'path' : 'track'}</button></div></div>`;
+  rows.push(...wxRows(p)); const an = archNote(p);
+  return `<div class="box"><dl>${rows.map(r => `<dt>${r[0]}</dt><dd>${esc(r[1])}</dd>`).join('')}</dl><p>${esc(p.st[2])}${p.edge < 5 && S.ring.length === 1 ? ' Your point is within 5 km of the swath edge, so it may just miss the image.' : ''}</p>${an ? `<p>${esc(an)}</p>` : ''}${archHtml(p)}${p.wx ? `<p class="arc">Weather from <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>, ${p.t > Date.now() ? 'forecast' : 'model data'} for the ${S.ring.length > 1 ? 'area’s centre' : 'point'}.</p>` : ''}<div class="row">${links(p)}<button class="lnk" data-track="1">Only this ${p.mis === 'L' ? 'path' : 'track'}</button></div></div>`;
 }
 function list() {
   let day = '', h = '';
   for (const p of view.slice(0, S.shown)) {
     const d = longDay(p.t); if (d !== day) { h += `<h3 class="day">${d}</h3>`; day = d; }
     const on = p.key === S.sel;
-    h += `<div class="ps${on ? ' on' : ''}" style="${col(p.group)}" id="r-${p.key}"><button data-k="${p.key}" aria-expanded="${on}"><time>${hm(p.t)}</time><span class="n"><i class="${p.st[0]}"></i>${esc(p.sat)}</span><span class="s ${p.st[0]}">${esc(p.st[1])}</span><span class="m">${p.asc ? 'Ascending' : 'Descending'}, ${trackWord(p)}${modeWord(p)}, ${O.MIS[p.mis].sar ? 'incidence' : 'view'} ${deg(p)}${S.ring.length > 1 ? `, covers ${p.share > .995 ? 'all' : Math.max(1, Math.round(p.share * 100)) + '%'}` : ''}</span></button>${on ? box(p) : ''}</div>`;
+    h += `<div class="ps${on ? ' on' : ''}" style="${col(p.group)}" id="r-${p.key}"><button data-k="${p.key}" aria-expanded="${on}"><time>${hm(p.t)}</time><span class="n"><i class="${p.st[0]}"></i>${esc(p.sat)}</span><span class="s ${p.st[0]}">${esc(p.st[1])}</span><span class="m">${p.asc ? 'Ascending' : 'Descending'}, ${trackWord(p)}${modeWord(p)}, ${O.MIS[p.mis].sar ? 'incidence' : 'view'} ${deg(p)}${S.ring.length > 1 ? `, covers ${p.share > .995 ? 'all' : Math.max(1, Math.round(p.share * 100)) + '%'}` : ''}</span>${wxLine(p) ? `<span class="w">${esc(wxLine(p))}</span>` : ''}</button>${on ? box(p) : ''}</div>`;
   }
   if (!view.length && all.length) h = '<p class="empty">No passes match these filters.</p>';
   if (!view.length && !all.length) h = '<p class="empty">Nothing to show for this period.</p>';
@@ -246,7 +253,7 @@ function list() {
   $('list').innerHTML = h; $('count').textContent = `${view.length} ${view.length === 1 ? 'pass' : 'passes'}`;
 }
 function render() {
-  for (const p of all) p.st = status(p);
+  attach(); for (const p of all) p.st = status(p);
   view = filtered();
   if (!view.some(p => p.key === S.sel)) { const now = Date.now(); S.sel = (view.find(p => p.t > now && p.st[0] !== 'no') || view.find(p => p.st[0] !== 'no') || view[0] || {}).key || null; }
   $('presets').innerHTML = PRE.map(([k, n]) => `<button class="chip" data-p="${k}" aria-pressed="${S.preset === k}">${n}</button>`).join('');
@@ -275,7 +282,7 @@ $('presets').onclick = e => { const b = e.target.closest('[data-p]'); if (b) { S
 $('filters').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; const f = b.dataset.f; if (f === 'track') S.track = null; else S[f] = !S[f]; render(); };
 $('from').onchange = $('to').onchange = () => { if (!$('from').value || !$('to').value) return; S.preset = null; S.from = $('from').value; S.to = $('to').value; S.sel = null; S.shown = 40; run(); };
 $('tz').onclick = () => { S.utc = !S.utc; run(); };
-$('tl').onclick = e => { const g = e.target.closest('[data-g]'); if (g) { const k = g.dataset.g; S.groups[k] = S.groups[k] ? 0 : 1; save(KEY, keep()); render(); const f = $('tl').querySelector(`[data-g=${k}]`); f && f.focus({ preventScroll: true }); return; } const b = e.target.closest('[data-k]'); if (b) pick(b.dataset.k, true); };
+$('tl').onclick = e => { const g = e.target.closest('[data-g]'); if (g) { const k = g.dataset.g; S.groups[k] = S.groups[k] ? 0 : 1; save(KEY, keep()); render(); toHash(); const f = $('tl').querySelector(`[data-g=${k}]`); f && f.focus({ preventScroll: true }); return; } const b = e.target.closest('[data-k]'); if (b) pick(b.dataset.k, true); };
 $('list').onclick = e => {
   if (e.target.id === 'more') { S.shown += 80; return list(); }
   if (e.target.closest('[data-track]')) { const p = all.find(x => x.key === S.sel); S.track = { mis: p.mis, n: p.track }; return render(); }
@@ -457,12 +464,155 @@ function openFlow() { const a = document.createElement('a'); a.href = FLOW; a.ta
 $('fgo').onclick = $('fnow').onclick = openFlow;
 $('remind').onchange = e => { put({ remind: e.target.checked, hush: 0 }); fresh(); };
 $('fno').onclick = () => { if (ask.at && ask.at > esaAt) put({ at: 0, hush: Date.now() + DAY }); else if (ask.at && ask.seen < esaAt) put({ at: 0, seen: esaAt }); else put({ hush: Date.now() + DAY }); fresh(); };
+$('priv').textContent = WEB ? 'The app keeps your point or area in this browser. To look up weather and archive scenes, it sends their coordinates to Open-Meteo, Earth Search and ASF.' : 'Nothing you draw leaves your browser.';
 $('src').hidden = false; $('src').innerHTML = `Code and plan updates: <a href="https://github.com/${esc(REPO)}" target="_blank" rel="noopener">github.com/${esc(REPO)}</a>.`;
 $('fother').innerHTML = `This copy is not updated. For plans refreshed every week, use the app at <a href="${esc(SITE)}" target="_blank" rel="noopener">${esc(SITE.replace('https://', '').replace(/\/$/, ''))}</a>.`;
 fresh();
 
+/* ---------- live data, GitHub version only: shareable links, archive check, weather ----------
+   Claude artifacts cannot reach other sites, so all of this is off there (WEB is false). */
+const ES = 'https://earth-search.aws.element84.com/v1', ASF = 'https://api.daac.asf.alaska.edu/services/search/param';
+const SAT = { 'sentinel-2a': 'S2A', 'sentinel-2b': 'S2B', 'sentinel-2c': 'S2C', 'landsat-8': 'L8', 'landsat-9': 'L9', 'sentinel-1a': 'S1A', 'sentinel-1b': 'S1B', 'sentinel-1c': 'S1C', 'sentinel-1d': 'S1D', nisar: 'NI' };
+const LAG = { S1: 3 * DAY, S2: 3 * DAY, L: 21 * DAY, N: 14 * DAY };
+const ARC = { key: '', res: {}, state: {} }, WX = { key: '', hours: new Map(), got: new Set(), state: '' };
+const ymdU = t => new Date(t).toISOString().slice(0, 10), https = u => typeof u === 'string' && u.startsWith('https://') ? u : '';
+function bbox() {
+  if (S.ring.length === 1) { const [a, b] = S.ring[0], lo = O.wrap(b); return [lo - 5e-4, a - 5e-4, lo + 5e-4, a + 5e-4].map(x => +x.toFixed(5)); }
+  const la = S.ring.map(p => p[0]), lo = S.ring.map(p => O.wrap(p[1]));
+  return [Math.min(...lo), Math.min(...la), Math.max(...lo), Math.max(...la)].map(x => +x.toFixed(5));
+}
+async function fetchArch(m, bb, a, b) {
+  if (m === 'S2' || m === 'L') {
+    const out = new Map(); let url = `${ES}/search?collections=${m === 'S2' ? 'sentinel-2-l2a' : 'landsat-c2-l2'}&bbox=${bb.join(',')}&datetime=${iso(a)}/${iso(b)}&limit=500&fields=id,properties.datetime,properties.platform,properties.eo:cloud_cover,-assets,-links,-geometry`;
+    for (let k = 0; url && k < 12; k++) {
+      const j = await (await fetch(url)).json(); if (!Array.isArray(j.features)) throw 0;
+      for (const f of j.features) {
+        const pr = f.properties || {}, sat = SAT[String(pr.platform).toLowerCase()], id = String(f.id); if (!sat) continue;
+        const tile = m === 'S2' ? id.replace(/_\d+_L2A$/, '') : id, o = out.get(tile);
+        if (!o || id > o.id) out.set(tile, { sat, t0: Date.parse(pr.datetime), cloud: typeof pr['eo:cloud_cover'] === 'number' ? pr['eo:cloud_cover'] : null, id, tile: m === 'S2' ? id.split('_')[1] : '' });
+      }
+      url = https(((j.links || []).find(l => l.rel === 'next') || {}).href);
+    }
+    return [...out.values()];
+  }
+  const pt = S.ring.length === 1, w = pt ? `POINT(${bb[0] + 5e-4} ${bb[1] + 5e-4})` : `POLYGON((${bb[0]} ${bb[1]},${bb[2]} ${bb[1]},${bb[2]} ${bb[3]},${bb[0]} ${bb[3]},${bb[0]} ${bb[1]}))`;
+  const q = m === 'S1' ? 'platform=SENTINEL-1&processingLevel=GRD_HD,GRD_MD,GRD_HS' : 'dataset=NISAR&processingLevel=GCOV,RSLC';
+  const j = await (await fetch(`${ASF}?${q}&intersectsWith=${encodeURIComponent(w)}&start=${iso(a)}&end=${iso(b)}&output=jsonlite&maxResults=5000`)).json();
+  if (!Array.isArray(j.results)) throw 0;
+  const seen = new Set(), br = x => (Array.isArray(x.browse) ? x.browse : []).map(https).filter(Boolean);
+  return j.results.map(x => ({ sat: m === 'N' ? 'NI' : SAT[String(x.dataset || x.platform).toLowerCase()], t0: Date.parse(x.startTime), t1: Date.parse(x.stopTime), id: String(x.granuleName || ''),
+    mode: String(x.beamMode || ''), pol: String(x.polarization || ''), thumb: m === 'N' ? br(x).find(u => /thumbnail/.test(u)) || br(x)[0] : br(x)[0] }))
+    .filter(s => s.sat && isFinite(s.t0) && !seen.has(s.sat + s.t0) && seen.add(s.sat + s.t0));
+}
+async function getWeather(la, lo, a, b) {
+  const key = `${la.toFixed(2)},${lo.toFixed(2)}`, now = Date.now(), f0 = now - 92 * DAY, f1 = now + 16 * DAY, base = `latitude=${la.toFixed(3)}&longitude=${O.wrap(lo).toFixed(3)}&hourly=cloud_cover,precipitation,temperature_2m&timezone=GMT`, jobs = [];
+  if (WX.key !== key) { WX.key = key; WX.hours = new Map(); WX.got = new Set(); }
+  if (b > f0 && a < f1 && !WX.got.has('f')) { WX.got.add('f'); jobs.push(`https://api.open-meteo.com/v1/forecast?${base}&past_days=92&forecast_days=16`); }
+  if (a < f0) { const s = ymdU(Math.max(a - DAY, Date.UTC(1940, 0, 1))), e = ymdU(Math.min(b + DAY, f0 + 3 * DAY)), k = s + e; if (!WX.got.has(k)) { WX.got.add(k); jobs.push(`https://archive-api.open-meteo.com/v1/archive?${base}&start_date=${s}&end_date=${e}`); } }
+  await Promise.all(jobs.map(async u => {
+    const h = (await (await fetch(u)).json()).hourly; if (!h || !Array.isArray(h.time)) throw 0;
+    h.time.forEach((t, i) => { const v = [h.cloud_cover[i], h.precipitation[i], h.temperature_2m[i]]; if (v.some(x => typeof x === 'number')) WX.hours.set(Date.parse(t + ':00Z'), v); });
+  }));
+}
+function wxAt(t) {                                    // cloud and temperature at the pass, precipitation over the three hours before it
+  const H = 36e5, h0 = Math.floor(t / H) * H, f = (t - h0) / H, a = WX.hours.get(h0), b = WX.hours.get(h0 + H); if (!a || !b) return null;
+  const mix = i => typeof a[i] === 'number' && typeof b[i] === 'number' ? a[i] + (b[i] - a[i]) * f : null;
+  const e = Math.round((t + H / 2) / H) * H; let pr = 0;
+  for (let k = 0; k < 3; k++) { const v = WX.hours.get(e - k * H); if (!v || typeof v[1] !== 'number') { pr = null; break; } pr += v[1]; }
+  return { cloud: mix(0), pr, temp: mix(2) };
+}
+function attach() {                                   // join archive scenes and weather onto the passes
+  const now = Date.now();
+  for (const p of all) {
+    p.wx = WEB ? wxAt(p.t) : null; const sc = ARC.res[p.mis];
+    p.arch = sc && p.t < now ? sc.filter(s => s.sat === p.id && (s.t1 ? s.t0 - 12e4 <= p.t && p.t <= s.t1 + 12e4 : Math.abs(s.t0 - p.t) < 3e5)) : null;
+  }
+}
+const src = p => p.mis === 'S1' || p.mis === 'N' ? 'the ASF archive' : 'Earth Search';
+const unit = (p, n) => p.mis === 'S2' ? (n > 1 ? 'tiles' : 'tile') : n > 1 ? 'scenes' : 'scene';
+function clouds(m) { const c = m.map(s => s.cloud).filter(x => typeof x === 'number'); if (!c.length) return ''; const a = Math.round(Math.min(...c)), b = Math.round(Math.max(...c)); return a === b ? `${a}%` : `${a}–${b}%`; }
+function archStatus(p) {
+  if (!WEB || p.t > Date.now()) return null;
+  const s = ARC.state[p.mis], m = p.arch;
+  if (m && m.length) { const c = clouds(m); return ['yes', 'In archive', `Found in ${src(p)}: ${m.length} ${unit(p, m.length)}${c ? `, cloud cover ${c}` : ''}.`]; }
+  if (s === 'loading') return ['maybe', 'Checking archive', 'Looking for this pass in the archive.'];
+  if (s !== 'ok' || (p.mis === 'L' && p.sun !== null && p.sun < 15)) return null;
+  if (Date.now() - p.t < LAG[p.mis]) return ['maybe', 'Not in archive yet', 'New scenes can take a few days to appear, Landsat up to about three weeks.'];
+  return ['no', 'Not in archive', `No ${p.sat} ${unit(p, 1)} covering this ${S.ring.length > 1 ? 'area' : 'point'} was found in ${src(p)}.`];
+}
+function archNote(p) {
+  if (!WEB || p.t > Date.now()) return '';
+  if (ARC.state[p.mis] === 'error') return 'The archive could not be checked just now.';
+  if (p.mis === 'L' && ARC.state.L === 'ok' && !(p.arch && p.arch.length) && p.sun !== null && p.sun < 15) return 'Not checked in the archive: USGS makes no Level-2 product when the sun is below about 15°, and only Level-2 can be searched from here.';
+  return '';
+}
+const neg = s => s.replace(/-/g, '−');
+function wxLine(p) {
+  const w = p.wx; if (!w) return '';
+  const c = w.cloud == null ? '' : `cloud ${Math.round(w.cloud)}%`, r = w.pr == null ? '' : w.pr < 0.05 ? 'dry' : `${w.pr.toFixed(1)} mm in 3 h`, t = w.temp == null ? '' : neg(`${Math.round(w.temp)} °C`);
+  const parts = (O.MIS[p.mis].sar ? [t, r, c] : [c, r, t]).filter(Boolean);
+  return parts.length ? `${p.t > Date.now() ? 'Forecast' : 'Weather'}: ${parts.join(' · ')}` : '';
+}
+function wxRows(p) {
+  const w = p.wx; if (!w) return [];
+  const sar = O.MIS[p.mis].sar, f = p.t > Date.now(), no = 'no data';
+  const c = [f ? 'Cloud forecast' : 'Cloud cover', w.cloud == null ? no : `${Math.round(w.cloud)}%`];
+  const r = ['Rain or snow, 3 h before', w.pr == null ? no : `${w.pr.toFixed(1)} mm${sar && w.pr >= 0.5 ? ', so the surface is likely wet' : ''}`];
+  const t = [f ? 'Temperature forecast' : 'Air temperature', w.temp == null ? no : neg(`${w.temp.toFixed(1)} °C`) + (sar && w.temp < 0 ? ', below freezing' : '')];
+  return sar ? [t, r, c] : [c, r, t];
+}
+function archHtml(p) {
+  const m = p.arch; if (!m || !m.length) return '';
+  const names = m.slice(0, 3).map(s => s.id + (typeof s.cloud === 'number' ? ` (cloud ${Math.round(s.cloud)}%)` : '') + (s.mode ? ` (${s.mode}${s.pol ? ', ' + s.pol : ''})` : '')).join(', ') + (m.length > 3 ? ` and ${m.length - 3} more` : '');
+  const th = p.mis === 'S2' ? `${ES}/collections/sentinel-2-l2a/items/${encodeURIComponent(m[0].id)}/thumbnail` : https(m[0].thumb);
+  return `<p class="arc">In the archive: ${esc(names)}</p>${th ? `<img class="ql" src="${esc(th)}" alt="Quicklook of ${esc(m[0].id)}" loading="lazy" onerror="this.remove()">` : ''}`;
+}
+let liveT = 0;
+function live() {
+  if (!WEB) return; clearTimeout(liveT);
+  liveT = setTimeout(() => {
+    const [a, b] = range, now = Date.now(), bb = bbox(), [la, lo] = mid, w = WX.key;
+    getWeather(la, lo, a, b).then(() => { WX.state = 'ok'; render(); }).catch(() => { WX.state = 'error'; if (w !== WX.key) WX.got.clear(); });
+    if (a >= now) return;
+    const key = `${bb}|${ymdU(a)}|${ymdU(Math.min(b, now))}`; if (ARC.key === key) return;
+    ARC.key = key; ARC.res = {}; ARC.state = {};
+    for (const m of ['S2', 'L', 'S1', 'N']) {
+      if (!all.some(p => p.mis === m && p.t < now)) continue; ARC.state[m] = 'loading';
+      fetchArch(m, bb, Math.max(a, now - 400 * DAY), Math.min(b, now)).then(r => { if (ARC.key !== key) return; ARC.res[m] = r; ARC.state[m] = 'ok'; render(); })
+        .catch(() => { if (ARC.key !== key) return; ARC.state[m] = 'error'; render(); });
+    }
+    render();
+  }, 350);
+}
+/* shareable links: #p=lat,lon or #a=lat,lon;lat,lon;… plus t=preset or f=from&u=to, s=satellites, utc=1 */
+function toHash() {
+  if (!WEB) return;
+  const R = S.ring.length > 150 ? S.ring.filter((_, i) => i % Math.ceil(S.ring.length / 150) === 0) : S.ring, q = [(R.length === 1 ? 'p=' : 'a=') + R.map(p => `${p[0].toFixed(4)},${O.wrap(p[1]).toFixed(4)}`).join(';')];
+  if (S.preset) q.push('t=' + S.preset); else q.push('f=' + S.from, 'u=' + S.to);
+  if (GROUPS.some(g => !S.groups[g[0]])) q.push('s=' + GROUPS.filter(g => S.groups[g[0]]).map(g => g[0]).join(','));
+  if (S.utc) q.push('utc=1');
+  const h = '#' + q.join('&'); if (location.hash !== h) try { history.replaceState(null, '', h); } catch {}
+}
+function fromHash(h) {
+  const m = new URLSearchParams(String(h || '').replace(/^#/, '')), area = m.has('a');
+  const pts = (m.get('p') || m.get('a') || '').split(';').map(s => s.split(',').map(Number)).filter(q => q.length === 2 && q.every(isFinite) && Math.abs(q[0]) <= 90 && Math.abs(q[1]) <= 180);
+  if (!pts.length || (area && pts.length < 3)) return null;
+  const o = { ring: area ? pts : [pts[0]], src: '' }, t = m.get('t'), d = /^\d{4}-\d\d-\d\d$/;
+  if (PRE.some(x => x[0] === t)) o.preset = t; else if (d.test(m.get('f')) && d.test(m.get('u'))) { o.preset = null; o.from = m.get('f'); o.to = m.get('u'); }
+  if (m.get('s')) { o.groups = {}; for (const g of GROUPS) o.groups[g[0]] = m.get('s').split(',').includes(g[0]) ? 1 : 0; }
+  if (m.has('utc')) o.utc = m.get('utc') === '1';
+  return o;
+}
+addEventListener('hashchange', () => { const o = WEB && fromHash(location.hash); if (!o) return; Object.assign(S, o); S.sel = null; S.shown = 40; setArea(S.ring, true, ''); });
+$('shr').hidden = !WEB;
+$('share').onclick = async e => {
+  toHash(); const url = location.href;
+  try { if (navigator.share && matchMedia('(pointer:coarse)').matches) return await navigator.share({ title: 'Overpass', text: `Satellite passes: ${$('where').textContent}`, url }); await navigator.clipboard.writeText(url); flash(e.target, 'Link copied'); }
+  catch (x) { if (!x || x.name !== 'AbortError') flash(e.target, 'Copy the address bar'); }
+};
+
 /* ---------- export ---------- */
-const table = sep => [['satellite', 'utc_time', 'status', 'direction', 'track_or_path', 'row', 'mode', 'polarisation', 'angle_min_deg', 'angle_max_deg', 'coverage_pct', 'sun_elevation_deg']].concat(view.map(p => [p.sat, iso(p.t), p.st[1], p.asc ? 'ascending' : 'descending', p.track, p.row ?? '', p.mode, p.pol, p.cross0 ? 0 : p.ang[0].toFixed(1), p.ang[1].toFixed(1), Math.round(p.share * 100), p.sun === null ? '' : p.sun.toFixed(1)])).map(r => r.join(sep)).join('\n');
+const table = sep => [['satellite', 'utc_time', 'status', 'direction', 'track_or_path', 'row', 'mode', 'polarisation', 'angle_min_deg', 'angle_max_deg', 'coverage_pct', 'sun_elevation_deg', 'archive', 'archive_cloud_pct', 'cloud_pct', 'precip_3h_mm', 'temp_c']].concat(view.map(p => [p.sat, iso(p.t), p.st[1], p.asc ? 'ascending' : 'descending', p.track, p.row ?? '', p.mode, p.pol, p.cross0 ? 0 : p.ang[0].toFixed(1), p.ang[1].toFixed(1), Math.round(p.share * 100), p.sun === null ? '' : p.sun.toFixed(1), p.arch ? p.arch.map(s => s.id).join(' ') : '', p.arch ? clouds(p.arch).replace('%', '') : '', p.wx && p.wx.cloud != null ? Math.round(p.wx.cloud) : '', p.wx && p.wx.pr != null ? p.wx.pr.toFixed(1) : '', p.wx && p.wx.temp != null ? p.wx.temp.toFixed(1) : ''])).map(r => r.join(sep)).join('\n');
 const flash = (b, t) => { const o = b.dataset.t || (b.dataset.t = b.textContent); b.textContent = t; setTimeout(() => b.textContent = o, 1800); };
 $('copy').onclick = async e => { try { await navigator.clipboard.writeText(table('\t')); flash(e.target, 'Copied'); } catch { flash(e.target, 'Copy blocked'); } };
 const saveFile = async (b, filename, data) => {
@@ -475,7 +625,7 @@ window.claude?.use?.('downloads').then(d => { downloads = d; $('csv').hidden = $
 
 /* ---------- start ---------- */
 function boot(h) {
-  const s = h && h.ring ? h : load(KEY);
+  const hh = WEB && fromHash(location.hash), s = hh ? { ...(load(KEY) || {}), ...hh } : h && h.ring ? h : load(KEY);
   if (s && Array.isArray(s.ring) && s.ring.length) { Object.assign(S, s); S.groups = { S1: 1, S2: 1, L8: 1, L9: 1, NI: 1, ...s.groups }; }
   plan = load(KEY + '-plan') || {}; for (const i in plan) if (!plan[i].cov) delete plan[i]; planNote();
   if (S.ring.length > 1) map.fitBounds(L.latLngBounds(S.ring).pad(.8), { maxZoom: 11 }); else map.setView(S.ring[0], 5);

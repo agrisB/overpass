@@ -49,4 +49,4 @@ The code written for this project is under the MIT licence: see `LICENSE`. Bundl
 
 Full licence texts are in `THIRD-PARTY-NOTICES.md`.
 
-Nothing you draw or search for leaves your browser.
+The app keeps your point or area in your browser. To look up weather and archive scenes, it sends their coordinates to Open-Meteo, Earth Search (Element 84) and ASF. Weather data: Open-Meteo.com (CC BY 4.0).
