@@ -126,14 +126,24 @@ function setArea(ring, go = true) {
   drawAoi(); run(); cities();
 }
 function drawSwath() {
-  swathL.clearLayers(); const p = all.find(x => x.key === S.sel); if (!p || draft) return;
+  swathL.clearLayers(); gtrack = null; gtLabel(); const p = all.find(x => x.key === S.sel); if (!p || draft) return;
   const w = O.swath(p, 230, mid[1]), W = { color: '#fff', interactive: false };
   L.polygon(w.ring, { ...W, weight: 2, fillColor: '#fff', fillOpacity: .24 }).addTo(swathL);
-  L.polyline(w.track, { ...W, weight: 1.5, dashArray: '3 7', opacity: .85 }).addTo(swathL);
+  L.polyline(w.track, { ...W, weight: 1.5, dashArray: '3 7', opacity: .85 }).addTo(swathL); gtrack = w.track; gtLabel();
   const line = w.ring.slice(0, 29).map((a, i) => { const b = w.ring[57 - i]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; });
   const i = 16, a = line[i], b = line[i + 1], ang = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI;
   L.marker(a, { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'sat', html: `<i style="transform:rotate(${ang.toFixed(0)}deg)"></i><b>${esc(p.sat)}</b>`, iconSize: null, iconAnchor: [9, 12] }) }).addTo(swathL);
 }
+
+let gtrack = null, gtMark = null;
+function gtLabel() {                                  // "Ground track" along the dashed line, at the in-view vertex nearest the map centre
+  if (gtMark) { gtMark.remove(); gtMark = null; } if (!gtrack || !swathL.getLayers().length) return;
+  const sz = map.getSize(), c = sz.divideBy(2), P = gtrack.map(g => map.latLngToContainerPoint(g)); let k = -1, d = 1e9;
+  P.forEach((q, i) => { if (i && i < P.length - 1 && q.x > 70 && q.x < sz.x - 70 && q.y > 70 && q.y < sz.y - 40) { const e = q.distanceTo(c); if (e < d) { d = e; k = i; } } });
+  if (k < 0) return; const a = P[k - 1], b = P[k + 1]; let ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+  gtMark = L.marker(gtrack[k], { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'gt', html: `<span style="transform:translate(-50%,-140%) rotate(${ang.toFixed(1)}deg)">Ground track</span>`, iconSize: [0, 0] }) }).addTo(map);
+}
+map.on('moveend zoomend', gtLabel);
 
 /* ---------- land test ---------- */
 function onLand(lat, lon) {
@@ -204,13 +214,19 @@ function links(p) {
   if (p.mis === 'S1' || p.mis === 'S2') return '';
   return p.mis === 'N' ? A('https://nisar-docs.asf.alaska.edu/observation-plan/', 'NISAR observation plan') : '';
 }
+function strip(p) {                                   // where the swath lies relative to the ground track (the dashed line)
+  const m = O.MIS[p.mis], b = m.modes[p.mode] || m.modes.IW || Object.values(m.modes)[0], km = x => Math.round(Math.abs(x) * 111.2), w = km(b[1] - b[0]);
+  if (!m.sar) return `${w} km wide, centred on the ground track (the dashed line on the map)`;
+  const right = m.side > 0, east = right === p.asc;
+  return `${km(b[0])}–${km(b[1])} km ${east ? 'east' : 'west'} of the ground track (the dashed line on the map), ${w} km wide. The radar looks to the ${right ? 'right' : 'left'} of its flight path.`;
+}
 function box(p) {
   const sar = O.MIS[p.mis].sar, cyc = O.MIS[p.mis].days, rep = [];
   O.passes([mid], p.t + DAY / 2, p.t + 2.1 * cyc * DAY, Object.keys(O.SATS).filter(i => O.SATS[i].mis === p.mis), [esa]).forEach(x => { if (x.track === p.track && x.asc === p.asc && x.known !== false && rep.length < 4) rep.push(`${fmt(x.t, { day: 'numeric', month: 'short' })} (${x.id})`); });
   const alt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'UTC' }).format(p.t);
   const rows = [['UTC time', `${alt}, ${iso(p.t).slice(0, 10)}`], ['Direction', `${p.asc ? 'Ascending, heading north' : 'Descending, heading south'}`],
     [p.mis === 'L' ? 'Path and row' : p.mis === 'N' ? 'Track' : 'Relative orbit', p.mis === 'L' ? `${p.track} / ${p.row}` : `${p.track}${p.mis === 'S1' ? `, mode ${p.mode}` : ''}`],
-    [sar ? 'Incidence angle' : 'View angle', deg(p) + (sar ? `, looking ${O.MIS[p.mis].side > 0 ? 'right' : 'left'}` : ' from overhead')]];
+    [sar ? 'Incidence angle' : 'View angle', deg(p) + (sar ? '' : ' from overhead')], ['Imaged strip', strip(p)]];
   if (S.ring.length > 1) rows.push(['Area covered', p.share > .995 ? 'All of it' : `About ${Math.max(1, Math.round(p.share * 100))}%`]);
   if (p.sun !== null) rows.push(['Sun height', `${p.sun.toFixed(0)}°`]);
   if (rep.length) rows.push(['Same track again', rep.join(', ')]);
@@ -318,30 +334,25 @@ $('fplan').onchange = async e => {
 $('clrplan').onclick = () => { plan = {}; save(KEY + '-plan', plan); planNote(); run(); };
 
 /* ---------- fetching newer plans ----------
-   ESA's server sends no CORS headers, so a page cannot read its files. Two hosts:
-   - GitHub Pages: a GitHub Actions workflow (update-plans.yml) rebuilds plans.csv and redeploys. The button opens
-     that workflow's page, where someone with write access presses Run workflow; this page then polls for the new file.
-   - Claude artifact: the owner's button starts an on-demand Claude task that replaces plans.csv. */
+   ESA's server sends no CORS headers, so a page cannot read its files. On GitHub Pages a GitHub Actions workflow
+   (update-plans.yml) rebuilds plans.csv every Monday and when someone presses Run workflow. The page's button opens
+   that workflow's page, then polls for the new file. The copy kept as a Claude artifact has no updater: it links here. */
 const WEB = !window.claude;
 const REPO = (() => { const h = location.hostname, p = location.pathname.split('/')[1]; return h.endsWith('.github.io') ? `${h.split('.')[0]}/${p || h}` : 'agrisB/overpass'; })();
-const FLOW = `https://github.com/${REPO}/actions/workflows/update-plans.yml`;
-const TASK = 'trig_01DcoaJi2kEXLmiBNDoDoZYX', CCR = 'Claude Code Remote', OLD = (WEB ? 8 : 2) * DAY, LATE = 15 * 6e4;
-const ask = { at: 0, hush: 0, seen: 0, ...load(KEY + '-ask') }; let owner = false, note = '', busy = false;
+const FLOW = `https://github.com/${REPO}/actions/workflows/update-plans.yml`, SITE = `https://${REPO.split('/')[0].toLowerCase()}.github.io/${REPO.split('/')[1]}/`;
+const OLD = 8 * DAY, LATE = 15 * 6e4;
+const ask = { at: 0, hush: 0, seen: 0, ...load(KEY + '-ask') };
 const put = o => { Object.assign(ask, o); save(KEY + '-ask', ask); };
 function fresh() {
   const now = Date.now(), age = now - esaAt, n = Math.floor(age / DAY), run = ask.at && ask.at > esaAt, late = run && now - ask.at > LATE; let t = '', go = '', no = '';
-  if (WEB) owner = !!ask.remind;
-  if (!esaAt) t = '';
-  else if (WEB && run && !late) { t = 'On GitHub, open Run workflow and press the green Run workflow button. The new plans appear here about 3 minutes later.'; go = 'Open GitHub'; no = 'Cancel'; }
-  else if (WEB && late) { t = 'No new plans have arrived. On GitHub, check whether the workflow ran and if it failed.'; go = 'Open GitHub'; no = 'Dismiss'; }
-  else if (note) { t = note; go = busy ? '' : 'Try again'; no = busy ? '' : 'Close'; }
-  else if (run && !late) t = 'Claude is fetching ESA’s latest plans. This usually takes a few minutes, and the page reloads by itself when they arrive.';
-  else if (late) { t = 'The new plans have not arrived yet. If Claude sent you a message about it, start there.'; go = 'Try again'; no = 'Dismiss'; }
+  if (!WEB || !esaAt) t = '';
+  else if (run && !late) { t = 'On GitHub, open Run workflow and press the green Run workflow button. The new plans appear here about 3 minutes later.'; go = 'Open GitHub'; no = 'Cancel'; }
+  else if (late) { t = 'No new plans have arrived. On GitHub, check whether the workflow ran and if it failed.'; go = 'Open GitHub'; no = 'Dismiss'; }
   else if (ask.at && ask.seen < esaAt) { t = `ESA’s plans are up to date, refreshed at ${hm(esaAt)}.`; no = 'OK'; }
-  else if (age > OLD && now > ask.hush) { t = `ESA’s plans here are ${n} days old, and ESA has probably posted newer ones. ${WEB ? 'Update them on GitHub?' : 'Download the latest?'}`; go = WEB ? 'Update on GitHub' : 'Download latest'; no = 'Not now'; }
-  $('fresh').hidden = !owner || !t; $('ftxt').textContent = t; $('fgo').hidden = !go; $('fgo').textContent = go; $('fno').hidden = !no; $('fno').textContent = no;
-  $('fnow').hidden = !owner && !WEB; $('fnow').disabled = !!(busy || (run && !late)); $('fnow').textContent = run && !late ? (WEB ? 'Waiting for GitHub…' : 'Fetching…') : WEB ? 'Update plans on GitHub' : 'Download latest plans';
-  $('fother').hidden = WEB || owner || !(esaAt && age > OLD); $('tremind').hidden = !WEB; $('remind').checked = !!ask.remind;
+  else if (age > OLD && now > ask.hush) { t = `ESA’s plans here are ${n} days old, so the weekly update may have failed. Update them on GitHub?`; go = 'Update on GitHub'; no = 'Not now'; }
+  $('fresh').hidden = !ask.remind || !t; $('ftxt').textContent = t; $('fgo').hidden = !go; $('fgo').textContent = go; $('fno').hidden = !no; $('fno').textContent = no;
+  $('fnow').hidden = !WEB; $('fnow').disabled = !!(run && !late); $('fnow').textContent = run && !late ? 'Waiting for GitHub…' : 'Update plans on GitHub';
+  $('tremind').hidden = !WEB; $('remind').checked = !!ask.remind; $('fother').hidden = WEB;
   poll(WEB && run && !late);
 }
 let pollT = 0;
@@ -354,25 +365,12 @@ function poll(on) {                                   // after a GitHub run is a
   }, 3e4);
 }
 function openFlow() { const a = document.createElement('a'); a.href = FLOW; a.target = '_blank'; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove(); put({ at: Date.now() }); fresh(); }
-const why = c => ({
-  needs_reauth: 'Claude Code Remote needs to be reconnected: claude.ai, Settings, Connectors.', server_not_connected: 'Claude Code Remote is not connected: check claude.ai, Settings, Connectors.',
-  selection_required: 'Choose which Claude Code Remote connection to use, then try again.', approval_required: 'Nothing was started, because it needs your approval.', consent_required: 'Nothing was started, because it needs your approval.', not_in_manifest: 'Nothing was started, because this page is not allowed to start Claude tasks.',
-  blocked_by_policy: 'Starting a Claude task is not available for this account.', tool_error: 'Claude could not start the download task. It may have been deleted or paused.', rate_limited: 'Too many tries. Wait a minute and try again.'
-}[c] || (['server_unavailable', 'upstream_error', 'cancelled'].includes(c) ? 'No answer came back, so the download may or may not have started. Wait a few minutes before trying again.' : 'This view cannot start the download. Open the app in Claude and try again.'));
-async function getPlans() {
-  if (busy) return; busy = true; note = 'Starting the download. Claude may ask for your permission…'; fresh();
-  try {
-    const m = await window.claude?.use?.('mcp'); if (!m) throw { code: 'none' };
-    await m.callTool(CCR, 'fire_trigger', { trigger_id: TASK, text: 'Started from the app. If the claude-artifacts tools are not available in this session, use the Artifact tool it does have to replace only plans.csv in the same artifact, keeping every other file.' });
-    note = ''; put({ at: Date.now() });
-  } catch (e) { note = why(e && e.code); }
-  busy = false; fresh();
-}
-$('fgo').onclick = $('fnow').onclick = () => WEB ? openFlow() : getPlans();
+$('fgo').onclick = $('fnow').onclick = openFlow;
 $('remind').onchange = e => { put({ remind: e.target.checked, hush: 0 }); fresh(); };
-$('fno').onclick = () => { if (note) note = ''; else if (ask.at && ask.at > esaAt) put({ at: 0, hush: Date.now() + DAY }); else if (ask.at && ask.seen < esaAt) put({ at: 0, seen: esaAt }); else put({ hush: Date.now() + DAY }); fresh(); };
-if (WEB) { $('src').hidden = false; $('src').innerHTML = `Code and plan updates: <a href="https://github.com/${esc(REPO)}" target="_blank" rel="noopener">github.com/${esc(REPO)}</a>.`; }
-(async () => { if (WEB) return fresh(); try { const u = await window.claude?.use?.('user'); owner = !!(u && await u.isOwner()); } catch {} fresh(); })();
+$('fno').onclick = () => { if (ask.at && ask.at > esaAt) put({ at: 0, hush: Date.now() + DAY }); else if (ask.at && ask.seen < esaAt) put({ at: 0, seen: esaAt }); else put({ hush: Date.now() + DAY }); fresh(); };
+$('src').hidden = false; $('src').innerHTML = `Code and plan updates: <a href="https://github.com/${esc(REPO)}" target="_blank" rel="noopener">github.com/${esc(REPO)}</a>.`;
+$('fother').innerHTML = `This copy is not updated. For plans refreshed every week, use the app at <a href="${esc(SITE)}" target="_blank" rel="noopener">${esc(SITE.replace('https://', '').replace(/\/$/, ''))}</a>.`;
+fresh();
 
 /* ---------- export ---------- */
 const table = sep => [['satellite', 'utc_time', 'status', 'direction', 'track_or_path', 'row', 'mode', 'polarisation', 'angle_min_deg', 'angle_max_deg', 'coverage_pct', 'sun_elevation_deg']].concat(view.map(p => [p.sat, iso(p.t), p.st[1], p.asc ? 'ascending' : 'descending', p.track, p.row ?? '', p.mode, p.pol, p.cross0 ? 0 : p.ang[0].toFixed(1), p.ang[1].toFixed(1), Math.round(p.share * 100), p.sun === null ? '' : p.sun.toFixed(1)])).map(r => r.join(sep)).join('\n');

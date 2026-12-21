@@ -50,6 +50,7 @@ main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1
 .leaflet-bar a{width:40px!important;height:40px!important;line-height:40px!important;background:var(--bg);color:var(--ink);border-color:var(--line)}
 .city{white-space:nowrap;color:#fff;font-size:13px;font-weight:550;text-shadow:0 0 3px #3d0f1a,0 0 3px #3d0f1a,0 1px 2px #3d0f1a;line-height:14px}
 .city::before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:#fff;margin:0 5px 2px 0}
+.gt{position:relative}.gt span{position:absolute;left:0;top:0;white-space:nowrap;color:#fff;font-size:13px;font-weight:600;letter-spacing:.01em;text-shadow:0 0 3px #0d2b33,0 0 3px #0d2b33,0 1px 2px #0d2b33;transform-origin:50% 140%}
 .sat{display:flex;align-items:center;gap:6px;white-space:nowrap;font-weight:700;font-size:14px;color:#0d2b33}
 .sat i{width:0;height:0;border:9px solid transparent;border-bottom:17px solid #fff;border-top:0;filter:drop-shadow(0 1px 2px #0008)}
 .sat b{background:#fff;padding:2px 7px;border-radius:4px;box-shadow:0 1px 4px #0006}
@@ -121,7 +122,7 @@ details{border-top:1px solid var(--line);padding:0 18px}summary{min-height:50px;
 <div id="list"></div>
 <details id="dplan"><summary>ESA’s acquisition plans</summary>
 <p>A Sentinel-1 pass only becomes an image if ESA has scheduled the radar. This page holds ESA’s published plans for Sentinel-1 and Sentinel-2, about two to three weeks ahead and 40 days back, so passes in that time are marked as planned or not planned.</p><p id="auto"></p>
-<p class="row"><button class="lnk" id="fnow" hidden>Download latest plans</button></p><p id="fother" hidden>The owner of this page can refresh the plans.</p>
+<p class="row"><button class="lnk" id="fnow" hidden>Update plans on GitHub</button></p><p id="fother" hidden></p>
 <label class="tick" id="tremind" hidden><input type="checkbox" id="remind"> Ask me on this device when the plans are over 8 days old, which means the weekly update did not run. Updating needs write access to the GitHub repository.</label>
 <p>Plans can change at short notice. To use a newer file, download it from ESA and load it here. It stays in your browser.</p>
 <p class="row"><a class="lnk" href="https://sentinels.copernicus.eu/copernicus/sentinel-1/acquisition-plans" target="_blank" rel="noopener">Sentinel-1 plans</a><a class="lnk" href="https://sentinels.copernicus.eu/copernicus/sentinel-2/acquisition-plans" target="_blank" rel="noopener">Sentinel-2 plans</a></p>
@@ -129,6 +130,7 @@ details{border-top:1px solid var(--line);padding:0 18px}summary{min-height:50px;
 <details><summary>Load an area from a file</summary><p>GeoJSON, KML or WKT. If the file holds several polygons, the largest is used. You can also paste WKT or GeoJSON into the search box.</p><p><span class="lnk file">Choose file<input id="farea" type="file" aria-label="Load area file"></span></p><p id="amsg" role="status"></p></details>
 <details><summary>How it works, and how sure it is</summary>
 <ul><li><b>Times.</b> These satellites fly exact repeat tracks: 12 days for Sentinel-1 and NISAR, 10 for Sentinel-2, 16 for Landsat. The track was fitted to archive scenes from late 2026. In a check of 25 scenes from 2014 to 2026, every computed pass fell inside the scene’s recorded time or within 10 seconds of it.</li>
+<li><b>On the map</b> the white strip is the area a pass images, and the dashed line is its ground track: the path directly beneath the satellite. Sentinel-2 and Landsat look straight down, so the line runs down the middle of the strip. Sentinel-1 and NISAR radars look sideways, so their strip lies several hundred kilometres to one side: Sentinel-1 looks right of its flight path, NISAR left.</li>
 <li><b>Swath edges</b> are good to about 5 km. Passes closer than that to an edge are flagged.</li>
 <li><b>Expected</b> means the mission images land on every such pass: Landsat and NISAR, and Sentinel-2 beyond its published plan. Clouds, outages and sensor calibrations are not included.</li>
 <li><b>Planned</b> and <b>not planned</b> come from ESA’s published schedule for Sentinel-1 and Sentinel-2.</li>
