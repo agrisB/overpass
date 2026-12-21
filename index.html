@@ -27,6 +27,10 @@ a{color:var(--red)}
 h1{font-size:21px;line-height:1.1;font-weight:750;margin:0;letter-spacing:-.01em}
 .top p{margin:0;font-size:14px;color:#bcd3d6;flex:1}
 @media(max-width:560px){.top p{display:none}h1{flex:1}}
+.tog{display:none;flex:none;min-height:44px;padding:0 12px;border:1px solid #3f6872;border-radius:6px;background:none;color:#fff;font-weight:600;font-size:15px}.tog:hover{background:#163b45}
+#mini{display:none}
+@media(max-width:899px){.tog{display:block}.full main{grid-template:minmax(0,1fr)/minmax(0,1fr)}.full #panel{display:none}.full h1{flex:none}.full .top p{display:none}.full .top{gap:10px}.full #mini{display:block;flex:1;font-size:14px;color:#bcd3d6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+@media(max-width:400px){.full h1{font-size:18px}}
 main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1fr)/minmax(0,1fr)}
 #mapbox{position:relative;isolation:isolate;background:var(--sea)}
 #map{position:absolute;inset:0;background:var(--sea);font:inherit}
@@ -56,7 +60,7 @@ main{flex:1;display:grid;min-height:0;grid-template:minmax(250px,43%) minmax(0,1
 .sat b{background:#fff;padding:2px 7px;border-radius:4px;box-shadow:0 1px 4px #0006}
 .vx{background:var(--cy);border:2px solid #0d2b33;border-radius:50%}
 </style>
-<claude-header class="top"><h1>Overpass</h1><p>When will a satellite image this place?</p></claude-header>
+<claude-header class="top"><h1>Overpass</h1><p>When will a satellite image this place?</p><span id="mini"></span><button class="tog" id="ptog" aria-controls="panel" aria-expanded="true">Hide info</button></claude-header>
 <main>
 <section id="mapbox" aria-label="Map">
   <div id="map"></div>

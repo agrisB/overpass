@@ -138,8 +138,8 @@ function drawSwath() {
 let gtrack = null, gtMark = null;
 function gtLabel() {                                  // "Ground track" along the dashed line, at the in-view vertex nearest the map centre
   if (gtMark) { gtMark.remove(); gtMark = null; } if (!gtrack || !swathL.getLayers().length) return;
-  const sz = map.getSize(), c = sz.divideBy(2), P = gtrack.map(g => map.latLngToContainerPoint(g)); let k = -1, d = 1e9;
-  P.forEach((q, i) => { if (i && i < P.length - 1 && q.x > 70 && q.x < sz.x - 70 && q.y > 70 && q.y < sz.y - 40) { const e = q.distanceTo(c); if (e < d) { d = e; k = i; } } });
+  const sz = map.getSize(), c = sz.divideBy(2), me = map.latLngToContainerPoint(S.ring[0]), P = gtrack.map(g => map.latLngToContainerPoint(g)); let k = -1, d = 1e9;
+  P.forEach((q, i) => { if (i && i < P.length - 1 && q.x > 70 && q.x < sz.x - 70 && q.y > 70 && q.y < sz.y - 40 && q.distanceTo(me) > 80) { const e = q.distanceTo(c); if (e < d) { d = e; k = i; } } });
   if (k < 0) return; const a = P[k - 1], b = P[k + 1]; let ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI; if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
   gtMark = L.marker(gtrack[k], { pane: 'sat', interactive: false, keyboard: false, icon: L.divIcon({ className: 'gt', html: `<span style="transform:translate(-50%,-140%) rotate(${ang.toFixed(1)}deg)">Ground track</span>`, iconSize: [0, 0] }) }).addTo(map);
 }
@@ -250,13 +250,24 @@ function render() {
   if (!view.some(p => p.key === S.sel)) { const now = Date.now(); S.sel = (view.find(p => p.t > now && p.st[0] !== 'no') || view.find(p => p.st[0] !== 'no') || view[0] || {}).key || null; }
   $('presets').innerHTML = PRE.map(([k, n]) => `<button class="chip" data-p="${k}" aria-pressed="${S.preset === k}">${n}</button>`).join('');
   $('filters').innerHTML = `<button class="chip" data-f="sure" aria-pressed="${S.sure}">Expected only</button>` + (S.ring.length > 1 ? `<button class="chip" data-f="full" aria-pressed="${S.full}">Whole area covered</button>` : '') + (S.track ? `<button class="chip" data-f="track" aria-pressed="true">Only ${S.track.mis === 'L' ? 'path' : 'track'} ${S.track.n} ✕</button>` : '');
-  $('tz').textContent = S.utc ? 'UTC' : 'Local'; hero(); timeline(); list(); drawSwath();
+  $('tz').textContent = S.utc ? 'UTC' : 'Local'; hero(); timeline(); list(); drawSwath(); mini();
 }
 function pick(k, scroll) {
-  S.sel = k; const i = view.findIndex(p => p.key === k); if (i >= S.shown) S.shown = i + 10;
+  S.sel = k; mini(); const i = view.findIndex(p => p.key === k); if (i >= S.shown) S.shown = i + 10;
   timeline(); list(); drawSwath(); if (map.getZoom() > 7) map.setView(mid, 6);
   if (scroll) { const e = $('r-' + k); e && e.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); }
 }
+
+/* ---------- phone layout: hide the panel for a full-screen map ---------- */
+let bare = !!(load(KEY + '-ui') || {}).bare;
+function mini() { const p = all.find(x => x.key === S.sel); $('mini').textContent = p ? `${p.id === 'NI' ? 'NISAR' : p.id}, ${fmt(p.t, Math.abs(p.t - Date.now()) < 6 * DAY ? { weekday: 'short' } : { day: 'numeric', month: 'short' })} ${hm(p.t)}` : ''; }
+function setBare(b) {
+  bare = b; document.body.classList.toggle('full', b); $('ptog').textContent = b ? 'Show info' : 'Hide info'; $('ptog').setAttribute('aria-expanded', String(!b));
+  save(KEY + '-ui', { bare: b });
+}
+$('ptog').onclick = () => setBare(!bare);
+setBare(bare);
+map.on('resize', () => { cities(); gtLabel(); });
 
 /* ---------- events ---------- */
 $('presets').onclick = e => { const b = e.target.closest('[data-p]'); if (b) { S.preset = b.dataset.p; S.sel = null; S.shown = 40; run(); } };
