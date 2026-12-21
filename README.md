@@ -34,13 +34,19 @@ Edit the files in the repository root and push to `main`. Every publish refreshe
 
 To try it locally, run `python3 -m http.server` in the repository folder and open http://localhost:8000.
 
+## Licence
+
+The code written for this project is under the MIT licence: see `LICENSE`. Bundled libraries, the font and the data keep their own licences: see `THIRD-PARTY-NOTICES.md`.
+
 ## Data and credits
 
 - Acquisition plans: ESA / Copernicus, from https://sentinels.copernicus.eu
 - Coastlines, lakes, rivers and borders: Natural Earth (public domain)
 - Place names: GeoNames (CC BY 4.0), via the all-the-cities package
 - proj4js 2.23.0 (MIT), for shapefiles in other coordinate systems
-- Leaflet 1.9.4 (BSD-2-Clause, © Vladimir Agafonkin), geojson-vt 3.2.1 (ISC, © Mapbox) and topojson-client 3 (ISC, © Michael Bostock), bundled in `lib.js`
+- Leaflet 1.9.4 (BSD-2-Clause, © Volodymyr Agafonkin), geojson-vt 3.2.1 (ISC, © Mapbox) and topojson-client 3.1.0 (ISC, © Michael Bostock), bundled in `lib.js`
 - Archivo font (SIL Open Font License, see `fonts/OFL.txt`)
+
+Full licence texts are in `THIRD-PARTY-NOTICES.md`.
 
 Nothing you draw or search for leaves your browser.
